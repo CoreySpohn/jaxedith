@@ -70,7 +70,7 @@ class _CubicThroughput(AbstractUniformElement):
 class _WideInstrument(Instrument):
     """An instrument that declares a response field, as a coronagraph camera does."""
 
-    def spectral_field_lod(self, band, *, telescope, detector):
+    def spectral_field_lod(self, band, *, selected):
         """Return the half-diagonal of a 128-pixel detector at 0.25 lambda/D."""
         return 22.6
 
