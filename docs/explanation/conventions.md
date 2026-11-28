@@ -16,7 +16,7 @@ aperture solid angle.
 | `thermal` | `A_geo e B Omega` | pyEDITH `calculate_CRbth`: `B` the Planck photon radiance at the temperature of the selected configuration's `warm_emission`, `e` its effective emissivity (warm emissivity times cold transmission), `A_geo` the collecting area without `T` or the flux scale; zero when the instrument has no `warm_emission`, the default |
 | `stellar_companions` | zero | returns with a companion source |
 | `n_pix` | `Omega / pixel_scale**2`, per band | AYO and pyEDITH `det_npix` |
-| `variance` | the same record from the squared-weight moments | equal to the mean for `Circular` and `HalfMaximum` |
+| `variance` | the same record from the squared-weight moments | The curves describe the ideal aperture, so the variance equals the mean. On detector pixels the squared-weight sum is smaller by about 0.4 / (aperture radius in pixels); the scalar S/N is lower than the aperture route's by half that or less. Use `coronagraphoto.aperture_rates` when the pixel scale matters. |
 
 Sky transmission for `local_zodi` and `exozodi` travels with the curves as
 `PerformanceCurves.uniform_sky`. Each band reads its own profile. A scene
@@ -28,6 +28,8 @@ band whatever its roughness, and the rule is exact in the response to the degree
 quadrature. `rates` itself reads no spectrum. The curves are read at the band-centre
 lambda/D for every node, so build the quadrature with `field_lod=0`, also when the
 selected view is passed as a break model; a field radius would add nodes and change nothing.
+A record is one radial cut, measured along the +x axis of the coronagraph frame;
+azimuthal structure is not carried.
 
 The scene's `flux_scale` leaves act through the sources, so `F`, `L_zodi` and `L_disk`
 above already include them: the star scale multiplies `star_leakage` and
