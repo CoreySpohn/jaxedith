@@ -20,5 +20,6 @@ installation
 explanation/architecture
 explanation/conventions
 explanation/variants
+migration
 autoapi/index
 ```
