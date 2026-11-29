@@ -8,8 +8,9 @@ radiance and the aperture, evaluated once per spectral node. The result is an
 reduce to a signal-to-noise ratio or a time.
 
 Thermal emission is read from ``SelectedInstrument.warm_emission`` and is zero
-when the selected configuration has none. Field-source light is zero in
-this release: the analytic curves do not read the scene's field sources.
+when the selected configuration has none. The analytic curves do not model the
+light of field point sources or field galaxies, so a scene that carries any
+(a ``valid`` slot) is refused rather than read with that light dropped.
 """
 
 import equinox as eqx
@@ -42,8 +43,32 @@ _OCCUPANCY_DIVISOR = 6.73
 _READ_FIELDS = ("planet", "star_leakage", "local_zodi", "exozodi", "thermal")
 
 
+def _refuse_field_light(scene):
+    """Refuse a scene whose field point sources or galaxies carry light.
+
+    A component whose slots are all padded (``valid`` False) carries none and is
+    read; a traced ``valid`` counts as lit.
+    """
+    lit = [
+        name
+        for name in ("field_sources", "field_galaxies")
+        if (component := getattr(scene, name)) is not None
+        and (is_traced(component.valid) or bool(np.any(np.asarray(component.valid))))
+    ]
+    if lit:
+        raise NotImplementedError(
+            f"the analytic rates do not model the scene's {' and '.join(lit)}, so "
+            "they would drop their light; read the scene's images with "
+            "coronagraphoto.photon_rates or expected"
+        )
+
+
 def _curves_for_bands(curves, bands, scene):
-    """Expand a shared record and check that extended sources have sky profiles."""
+    """Expand a shared record and check the scene's sources against it.
+
+    Extended sources need sky profiles, and field light is refused.
+    """
+    _refuse_field_light(scene)
     per_band = curves if isinstance(curves, tuple) else (curves,) * len(bands)
     if len(per_band) != len(bands):
         raise ValueError("curves must be one record or one per band of the quadrature")
@@ -235,7 +260,9 @@ def rates(
     False, so ``optixstuff.snr`` and ``exposure_time`` return NaN there.
     Sky transmission is read from each band's ``PerformanceCurves.uniform_sky``
     at its band-centre separation in lambda/D. The read omits the instrument's
-    coronagraph slot, speckle field and channel multiplier.
+    coronagraph slot, speckle field and channel multiplier. A scene whose field
+    point sources or field galaxies carry light (any ``valid`` slot) raises
+    NotImplementedError: the curves do not model that light.
 
     ``time_d`` is days from the scene epoch. The function is a pure scalar
     read; batch it with ``jax.vmap`` over position and planet flux or contrast,
@@ -399,7 +426,8 @@ def scene_rates(
     ``optixstuff.snr`` or ``optixstuff.exposure_time``, which return one value
     per band, planet and time. A planet with ``scene.valid`` False reads zero
     in every field, so its exposure time is invalid, not a number. A scene with
-    a batch of systems is not read; map this function over them.
+    a batch of systems is not read; map this function over them. A scene with
+    lit field point sources or field galaxies is refused, as in :func:`rates`.
 
     Each band reads the sky transmission profile on its curves, as in
     :func:`rates`. Every planet is read with the same aperture rule as
