@@ -8,8 +8,8 @@ radiance and the aperture, evaluated once per spectral node. The result is an
 reduce to a signal-to-noise ratio or a time.
 
 Thermal emission is read from ``SelectedInstrument.warm_emission`` and is zero
-when the selected configuration has none. Stellar-companion light is zero in
-this release, as in the image path; it returns when the scene holds a companion source.
+when the selected configuration has none. Field-source light is zero in
+this release: the analytic curves do not read the scene's field sources.
 """
 
 import equinox as eqx

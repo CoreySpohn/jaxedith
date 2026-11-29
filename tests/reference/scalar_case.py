@@ -246,7 +246,7 @@ class ScalarCase:
         record = self.instrument().detector.electrons(self.rates())
         if companions:
             record = eqx.tree_at(
-                lambda r: (r.stellar_companions, r.variance.stellar_companions),
+                lambda r: (r.field_sources, r.variance.field_sources),
                 record,
                 (jnp.full((1,), companions), jnp.full((1,), companions)),
             )

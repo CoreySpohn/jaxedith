@@ -312,7 +312,7 @@ def test_every_term_matches_the_scalar_formulas():
         np.testing.assert_allclose(
             record.n_pix[0], expected[statistic]["n_pix"], rtol=rtol
         )
-    assert float(jnp.max(jnp.abs(rates.stellar_companions))) == 0.0
+    assert float(jnp.max(jnp.abs(rates.field_sources))) == 0.0
 
 
 @pytest.mark.parametrize("temperature_K", [290.0, 1500.0])
@@ -946,7 +946,7 @@ def test_planet_exposure_precision(planet_exposure_inputs, quantity, bound):
                     + rates.local_zodi
                     + rates.exozodi
                     + rates.thermal
-                    + rates.stellar_companions
+                    + rates.field_sources
                 )
             else:
                 value = getattr(rates, quantity)
