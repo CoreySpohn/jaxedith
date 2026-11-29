@@ -374,6 +374,35 @@ def test_field_light_is_refused_and_padded_slots_are_read(name):
         np.testing.assert_array_equal(getattr(padded, field), getattr(bare, field))
 
 
+def test_a_traced_field_mask_counts_as_lit():
+    """Fails if a field mask traced under jit is read as padded, or concretized.
+
+    Truth: under ``jax.jit`` the slot mask is a tracer, so the read cannot know the
+    slot is padded and must refuse it as lit (NotImplementedError naming the
+    component), not raise a concretization error. No tolerance.
+    """
+    scene, quadrature = _with_field(_scene(), "field_sources", False), _quadrature()
+    sources = _sources(scene, quadrature)
+
+    @jax.jit
+    def read(valid):
+        traced = eqx.tree_at(lambda s: s.field_sources.valid, scene, valid)
+        return jaxedith.rates(
+            _curves(),
+            traced,
+            _instrument(),
+            quadrature,
+            EAST,
+            NORTH,
+            contrast=CONTRAST,
+            time_d=0.0,
+            sources=sources,
+        ).planet
+
+    with pytest.raises(NotImplementedError, match="field_sources"):
+        read(jnp.asarray([False]))
+
+
 @pytest.mark.parametrize("temperature_K", [290.0, 1500.0])
 def test_thermal_matches_the_pyedith_scalar_formula(temperature_K):
     """Fails if the warm telescope's rate departs from pyEDITH calculate_CRbth.
