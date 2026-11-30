@@ -146,9 +146,9 @@ def _selected(
     return observatory.select(name)
 
 
-def _instrument(diameter=DIAMETER_M, **kwargs):
+def _instrument(diameter=DIAMETER_M, area=AREA_M2, **kwargs):
     return _selected(
-        SimplePupil(circumscribed_diameter_m=diameter, collecting_area_m2=AREA_M2),
+        SimplePupil(circumscribed_diameter_m=diameter, collecting_area_m2=area),
         (ConstantThroughput(OPTICS),),
         IdealDetector(pixel_scale_arcsec=0.01, shape=(8, 8)),
         **kwargs,
@@ -1702,8 +1702,8 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
     """Fails if a bare ``Instrument`` is accepted, or the view retraces.
 
     Exact: ``TypeError`` naming ``select`` from every public entry; the view
-    passes through ``eqx.filter_jit`` and ``jax.vmap`` over a batched pupil
-    diameter with one trace.
+    passes through ``eqx.filter_jit`` and ``jax.vmap`` over a batched collecting
+    area with one trace (the pupil diameter is static).
     """
     scene, quadrature = _scene(), _quadrature()
     sources = _sources(scene, quadrature)
@@ -1738,9 +1738,9 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
     traces = []
 
     @eqx.filter_jit
-    def read(diameter):
+    def read(area):
         traces.append(1)
-        selected = _instrument(diameter=diameter)
+        selected = _instrument(area=area)
         return jaxedith.rates(
             _curves(),
             scene,
@@ -1753,7 +1753,7 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             sources=sources,
         ).planet
 
-    batched = jax.vmap(read)(DIAMETER_M * jnp.ones(3))
+    batched = jax.vmap(read)(AREA_M2 * jnp.ones(3))
     assert batched.shape == (3, 1, 1) and np.isfinite(batched).all()
     assert len(traces) == 1
 
