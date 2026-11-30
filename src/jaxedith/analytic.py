@@ -19,6 +19,7 @@ import jax.numpy as jnp
 import numpy as np
 import optixstuff as ox
 from hwoutils.conversions import arcsec_to_rad
+from hwoutils.leaves import is_traced
 from hwoutils.numerics import COARSEST, roundoff
 from hwoutils.precision import like
 from jax import Array
