@@ -38,5 +38,5 @@ What to change:
   `exposure.instrument`.
 - Rename `SimplePrimary` to `SimplePupil`. The other optixstuff renames are listed in
   the optixstuff migration guide.
-- jaxedith 5 requires `optixstuff>=8.0.0`, `skyscapes>=6.0.1` and
+- jaxedith 5 requires `optixstuff>=8.0.0`, `skyscapes>=7.0.0` and
   `hwoutils>=4.0.0`.
