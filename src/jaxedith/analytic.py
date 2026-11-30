@@ -18,7 +18,6 @@ import jax.numpy as jnp
 import numpy as np
 import optixstuff as ox
 from hwoutils.conversions import arcsec_to_rad
-from hwoutils.leaves import is_traced
 from hwoutils.numerics import COARSEST, roundoff
 from hwoutils.precision import like
 from jax import Array
@@ -74,16 +73,15 @@ def _moments(record, separation, diameter, squared):
 
 def _radial_support(angle, axes, extent, lod_arcsec):
     """Intersect the measured domains, then test on the float32 arcsec grid."""
-    # Keep concrete table geometry on the host through the nonempty check.
-    traced = any(is_traced(axis) for axis in axes)
-    xp, dtype = (jnp, COARSEST) if traced else (np, np.float64)
-    curve, *sky = (xp.asarray(axis, dtype=dtype) for axis in axes)
-    low, high = curve[0], xp.minimum(curve[-1], xp.asarray(extent, dtype=dtype))
+    # The axes are static float64 host grids: intersect them on the host
+    # through the nonempty check, the same in both precisions.
+    curve, *sky = (np.asarray(axis, dtype=np.float64) for axis in axes)
+    low, high = curve[0], np.minimum(curve[-1], np.float64(extent))
     for axis in sky:
-        low, high = xp.maximum(low, axis[0]), xp.minimum(high, axis[-1])
+        low, high = np.maximum(low, axis[0]), np.minimum(high, axis[-1])
     nonempty = (extent >= 0) & (low <= high)
 
-    scale = xp.asarray(lod_arcsec, dtype=dtype)
+    scale = np.float64(lod_arcsec)
     low = jnp.asarray(low * scale, dtype=COARSEST)
     high = jnp.asarray(high * scale, dtype=COARSEST)
     # Near either bound the residual is exact on the decision grid. Allow

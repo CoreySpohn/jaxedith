@@ -742,6 +742,45 @@ def test_curve_and_aperture_support_at_float32_neighbors(boundary, limit):
                 assert np.isnan(time).all()
 
 
+@pytest.mark.parametrize("last", [3.1, 3.7])
+def test_support_near_a_rounded_last_sample_is_the_same_in_both_lanes(last):
+    """Lane and entry invariance of the support decision at the last sample.
+
+    Basis: the last sample 3.1 lambda/D rounds down in float32, so its float32
+    image lies one float32 ULP inside the data; 3.7 rounds up, so its float32
+    image lies outside the float64 data by less than one float32 ULP. Both are
+    supported, in both lanes and whether or not the record is a traced
+    argument; the two-operation radial allowance carries the second case. A
+    relative offset of 2**-20 outside is beyond that allowance and unsupported.
+    Exact boolean comparison.
+    """
+    edge = np.float32(last)
+    assert (float(edge) < last) == (last == 3.1)
+    outside = np.float32(last * (1 + 2**-20))
+    curves = _curves(last=last)
+    scene, instrument, quadrature = _scene(), _instrument(), _quadrature()
+    sources = _sources(scene, quadrature)
+    lod = _frame().lod_to_arcsec(BAND.center_nm)
+
+    def read(record, east):
+        return jaxedith.rates(
+            record,
+            scene,
+            instrument,
+            quadrature,
+            east,
+            0.0,
+            contrast=CONTRAST,
+            time_d=0.0,
+            sources=sources,
+        ).supported
+
+    for evaluate in (read, eqx.filter_jit(read)):
+        for separation, expected in ((edge, True), (outside, False)):
+            east = jnp.asarray(float(separation) * lod)
+            np.testing.assert_array_equal(evaluate(curves, east), [expected])
+
+
 def test_scene_rates_flag_the_unsupported_planets_and_have_no_nan_gradient():
     """Fails if ``scene_rates`` drops the flag or the zeroed read poisons a gradient.
 
