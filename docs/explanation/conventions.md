@@ -14,7 +14,7 @@ aperture solid angle.
 | `local_zodi` | `A T L_zodi sky(s) Omega` | AYO `CR_bz`: a uniform surface brightness times sky transmission times aperture solid angle |
 | `exozodi` | `A T L_disk sky(s) Omega` | AYO `CR_bez`: the disk radiance at the aperture centre times sky transmission times aperture solid angle |
 | `thermal` | `A_geo e B Omega` | pyEDITH `calculate_CRbth`: `B` the Planck photon radiance at the temperature of the selected configuration's `warm_emission`, `e` its effective emissivity (warm emissivity times cold transmission), `A_geo` the collecting area without `T` or the flux scale; zero when the instrument has no `warm_emission`, the default |
-| `field_sources` | zero | the analytic curves do not model unbound sources in the field |
+| `field_sources` | zero | the analytic curves do not model unbound point sources or resolved galaxies in the field, so a scene with any lit field slot raises `NotImplementedError`; a scene without them (or with padded slots only) reads zero |
 | `n_pix` | `Omega / pixel_scale**2`, per band | AYO and pyEDITH `det_npix` |
 | `variance` | the same record from the squared-weight moments | The curves describe the ideal aperture, so the variance equals the mean. On detector pixels the squared-weight sum is smaller by about 0.4 / (aperture radius in pixels); the scalar S/N is lower than the aperture route's by half that or less. Use `coronagraphoto.aperture_rates` when the pixel scale matters. |
 

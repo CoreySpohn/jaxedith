@@ -38,7 +38,14 @@ from reference.scalar_case import ConstantDisk
 from skyscapes import AYOZodi
 from skyscapes.disk import AYOExozodi
 from skyscapes.physical_model import BlackbodyPhysicalModel, GridPhysicalModel
-from skyscapes.scene import BlackbodyStar, FlatStar, Planet, Scene
+from skyscapes.scene import (
+    BlackbodyStar,
+    FieldGalaxies,
+    FieldSources,
+    FlatStar,
+    Planet,
+    Scene,
+)
 
 import jaxedith
 
@@ -313,6 +320,87 @@ def test_every_term_matches_the_scalar_formulas():
             record.n_pix[0], expected[statistic]["n_pix"], rtol=rtol
         )
     assert float(jnp.max(jnp.abs(rates.field_sources))) == 0.0
+
+
+def _with_field(scene, name, valid):
+    """The scene with one field point source or galaxy, ``valid`` as given."""
+    common = dict(
+        east_arcsec=[0.5],
+        north_arcsec=[0.2],
+        parallax_mas=[0.0],
+    )
+    if name == "field_sources":
+        field = FieldSources.from_sources(spectra=[FlatStar(1.0)], **common)
+    else:
+        field = FieldGalaxies.from_galaxies(
+            half_light_radius_arcsec=0.05,
+            sersic_index=1.0,
+            axis_ratio=1.0,
+            position_angle_deg=0.0,
+            spectra=[FlatStar(1.0)],
+            **common,
+        )
+    field = eqx.tree_at(lambda f: f.valid, field, jnp.asarray([valid]))
+    return eqx.tree_at(
+        lambda s: getattr(s, name), scene, field, is_leaf=lambda x: x is None
+    )
+
+
+@pytest.mark.parametrize("name", ["field_sources", "field_galaxies"])
+def test_field_light_is_refused_and_padded_slots_are_read(name):
+    """Fails if the analytic rates drop a field source's or galaxy's light silently.
+
+    Truth: the curves model no field light, so a scene with a lit slot raises
+    NotImplementedError naming the component, from both ``rates`` and
+    ``scene_rates``. A slot that is padded (``valid`` False) carries no light,
+    so the scene reads exactly as the scene without it. No tolerance.
+    """
+    scene, quadrature = _scene(), _quadrature()
+    lit = _with_field(scene, name, True)
+    with pytest.raises(NotImplementedError, match=name):
+        _read(scene=lit)
+    with pytest.raises(NotImplementedError, match=name):
+        jaxedith.scene_rates(
+            _curves(),
+            lit,
+            _instrument(),
+            quadrature,
+            jnp.array([0.0]),
+            resolution=_resolution(lit, quadrature),
+        )
+    padded = _read(scene=_with_field(scene, name, False))
+    bare = _read(scene=scene)
+    for field in ("planet", "star_leakage", "local_zodi", "exozodi", "field_sources"):
+        np.testing.assert_array_equal(getattr(padded, field), getattr(bare, field))
+
+
+def test_a_traced_field_mask_counts_as_lit():
+    """Fails if a field mask traced under jit is read as padded, or concretized.
+
+    Truth: under ``jax.jit`` the slot mask is a tracer, so the read cannot know the
+    slot is padded and must refuse it as lit (NotImplementedError naming the
+    component), not raise a concretization error. No tolerance.
+    """
+    scene, quadrature = _with_field(_scene(), "field_sources", False), _quadrature()
+    sources = _sources(scene, quadrature)
+
+    @jax.jit
+    def read(valid):
+        traced = eqx.tree_at(lambda s: s.field_sources.valid, scene, valid)
+        return jaxedith.rates(
+            _curves(),
+            traced,
+            _instrument(),
+            quadrature,
+            EAST,
+            NORTH,
+            contrast=CONTRAST,
+            time_d=0.0,
+            sources=sources,
+        ).planet
+
+    with pytest.raises(NotImplementedError, match="field_sources"):
+        read(jnp.asarray([False]))
 
 
 @pytest.mark.parametrize("temperature_K", [290.0, 1500.0])
