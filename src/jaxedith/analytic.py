@@ -19,7 +19,6 @@ import jax.numpy as jnp
 import numpy as np
 import optixstuff as ox
 from hwoutils.conversions import arcsec_to_rad
-from hwoutils.leaves import is_traced
 from hwoutils.numerics import COARSEST, roundoff
 from hwoutils.precision import like
 from jax import Array
@@ -44,17 +43,8 @@ _READ_FIELDS = ("planet", "star_leakage", "local_zodi", "exozodi", "thermal")
 
 
 def _refuse_field_light(scene):
-    """Refuse a scene whose field point sources or galaxies carry light.
-
-    A component whose slots are all padded (``valid`` False) carries none and is
-    read; a traced ``valid`` counts as lit.
-    """
-    lit = [
-        name
-        for name in ("field_sources", "field_galaxies")
-        if (component := getattr(scene, name)) is not None
-        and (is_traced(component.valid) or bool(np.any(np.asarray(component.valid))))
-    ]
+    """Refuse a scene whose field point sources or galaxies carry light."""
+    lit = scene.field_light_components()
     if lit:
         raise NotImplementedError(
             f"the analytic rates do not model the scene's {' and '.join(lit)}, so "
