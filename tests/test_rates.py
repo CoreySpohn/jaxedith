@@ -1807,12 +1807,12 @@ def _target_scene(k):
 
 
 # Observed maximum relative differences between the compiled and eager reads over
-# the 150-target yield set (12 epochs): rates 7.9e-6 in float32 and 1.5e-14 in
-# float64, exposure time 1.5e-5 and 3.0e-14. XLA fuses and contracts
-# multiply-adds in the compiled program; no sum is reordered. The rate bounds
-# are the stated rtol; the exposure-time bounds are four times the observed.
-_COMPILED_RTOL = {"float32": 1e-5, "float64": 1e-12}
-_COMPILED_RTOL_TIME = {"float32": 6e-5, "float64": 1.2e-13}
+# the 150-target yield set (12 epochs), in ulps of the lane's precision: rates 66
+# (float32) and 68 (float64), exposure time 125 and 140. XLA fuses and contracts
+# multiply-adds in the compiled program; no sum is reordered. Each bound is about
+# four times the largest observed.
+_COMPILED_ULPS = 256
+_COMPILED_ULPS_TIME = 512
 
 
 @pytest.mark.medium(
@@ -1821,18 +1821,24 @@ _COMPILED_RTOL_TIME = {"float32": 6e-5, "float64": 1.2e-13}
 def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
     """Fails if the compiled core of scene_rates differs from the eager read.
 
-    Basis: two targets that differ in distance, orbits, star flux and zodi
-    level, three epochs and two bands, every field of ``Rates`` and of its
-    ``variance`` compared with the same function run with jit disabled. The
-    only change is compilation, which may contract multiply-adds, so the bound
-    is rtol 1e-12 in float64 and 1e-5 in float32 with no sum reordered. The
-    exposure time to SNR 7 is compared at four times the observed maximum.
+    Basis: floating-point. Two targets that differ in distance, orbits, star
+    flux and zodi level, three epochs and two bands, every field of ``Rates``
+    and of its ``variance`` compared with the same function run with jit
+    disabled. The only change is compilation, which may contract multiply-adds
+    with no sum reordered, so the bound is ``ulps(256, x)`` on each rate and
+    ``ulps(512, x)`` on the exposure time to SNR 7, about four times the
+    largest difference seen over a 150-target set in each lane.
+
+    This test compares one code path with itself, so it cannot catch a wrong
+    physics term: a dropped factor changes both sides alike. It detects only
+    faults of the compiled route (a stale baked constant, a static or traced
+    mix-up, fusion beyond the bound). ``tests/test_rates.py`` (the analytic
+    rate and aperture tests above) and ``tests/test_sources.py`` pin the
+    physics through the compiled route.
     """
     curves, instrument = _curves(), _instrument()
     quadrature = _quadrature((BAND, Band(600.0, 700.0)))
     times = jnp.linspace(0.0, 730.0, 3)
-    lane = "float64" if jax.config.jax_enable_x64 else "float32"
-    rtol, rtol_time = _COMPILED_RTOL[lane], _COMPILED_RTOL_TIME[lane]
     for k in range(2):
         scene = _target_scene(k)
         resolution = _resolution(scene, quadrature)
@@ -1843,7 +1849,10 @@ def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
         for record, expected in ((got, want), (got.variance, want.variance)):
             for name in (*_READ_NAMES, "n_pix"):
                 np.testing.assert_allclose(
-                    getattr(record, name), getattr(expected, name), rtol=rtol, atol=0
+                    getattr(record, name),
+                    getattr(expected, name),
+                    rtol=float(ulps(_COMPILED_ULPS, 1.0)),
+                    atol=0,
                 )
             np.testing.assert_array_equal(record.supported, expected.supported)
         times_s = [
@@ -1861,7 +1870,11 @@ def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
             for read in (got, want)
         ]
         np.testing.assert_allclose(
-            times_s[0], times_s[1], rtol=rtol_time, atol=0, equal_nan=True
+            times_s[0],
+            times_s[1],
+            rtol=float(ulps(_COMPILED_ULPS_TIME, 1.0)),
+            atol=0,
+            equal_nan=True,
         )
 
 
@@ -1871,9 +1884,11 @@ _READ_NAMES = ("planet", "star_leakage", "local_zodi", "exozodi")
 def test_scene_rates_compiles_once_across_targets_and_epochs(monkeypatch):
     """Fails if targets or epochs that differ only in value retrace the core.
 
-    Exact trace counts: ``Scene.sources`` runs once per trace of the compiled
-    core. Ten targets and two epoch vectors of seven epochs give one trace; an
-    epoch vector of eleven epochs gives exactly one more.
+    Counts traces, not compiles: ``Scene.sources`` runs once per trace of the
+    compiled core. Ten targets and two epoch vectors of thirteen epochs give
+    one trace; an epoch vector of nineteen epochs gives exactly one more. No
+    other test uses these epoch counts, so the count does not depend on test
+    order.
     """
     seen = []
     original = Scene.sources
@@ -1888,18 +1903,18 @@ def test_scene_rates_compiles_once_across_targets_and_epochs(monkeypatch):
     for k in range(10):
         scene = _target_scene(k)
         resolution = _resolution(scene, quadrature)
-        for times in (jnp.linspace(0.0, 700.0, 7), jnp.linspace(5.0, 720.0, 7) + k):
+        for times in (jnp.linspace(0.0, 700.0, 13), jnp.linspace(5.0, 720.0, 13) + k):
             jaxedith.scene_rates(
                 curves, scene, instrument, quadrature, times, resolution=resolution
             )
-    assert seen == [(7,)]
+    assert seen == [(13,)]
     scene = _target_scene(3)
     jaxedith.scene_rates(
         curves,
         scene,
         instrument,
         quadrature,
-        jnp.linspace(0.0, 700.0, 11),
+        jnp.linspace(0.0, 700.0, 19),
         resolution=_resolution(scene, quadrature),
     )
-    assert seen == [(7,), (11,)]
+    assert seen == [(13,), (19,)]

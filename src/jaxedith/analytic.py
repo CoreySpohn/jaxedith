@@ -428,6 +428,13 @@ def scene_rates(
     a batch of systems is not read; map this function over them. A scene with
     lit field point sources or field galaxies is refused, as in :func:`rates`.
 
+    The read is compiled once and reused: scenes, curves and instruments that
+    differ only in array values (distance, orbits, fluxes, throughputs) share
+    one program. It retraces, and compiles again, on a changed quadrature
+    size, epoch count or planet count, and on a new ``Band`` or ``Frame``,
+    whose edges are Python floats and so static; a wavelength scan pays one
+    compile per band.
+
     Each band reads the sky transmission profile on its curves, as in
     :func:`rates`. Every planet is read with the same aperture rule as
     :func:`rates`, so a planet the curves do not support reads zero with
@@ -472,7 +479,7 @@ def _scene_rates_core(
 
     Array leaves are traced, so scenes that differ only in values share one
     program; it retraces on a changed quadrature size, epoch count, planet
-    count or any static structure.
+    count, band or frame.
     """
     ephemeris = scene.ephemeris(time_d)
     east, north = scene.positions(time_d, ephemeris=ephemeris)
