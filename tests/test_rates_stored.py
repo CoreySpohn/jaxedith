@@ -8,18 +8,18 @@ leakage, local zodi, exozodi and thermal rates, the pixel count and the support
 flag of the record and of its squared-weight ``variance``.
 
 Regenerate one lane's values by running this file under that lane with
-``JAXEDITH_REGEN_GOLDEN=1``.
+``JAXEDITH_REGEN_GOLDEN=1``; the other lane's keys stay as they are.
 """
 
-import os
 from pathlib import Path
 
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
 import optixstuff as ox
 import pytest
-from hwoutils.testing import ulps
+from hwoutils.testing import PeakUlps, stored_reference
 from optixstuff.spectral import Band
 from test_rates import (
     BAND,
@@ -39,12 +39,6 @@ import jaxedith
 
 STORED = Path(__file__).parent / "data" / "rates_stored.npz"
 FIELDS = ("planet", "star_leakage", "local_zodi", "exozodi", "thermal", "n_pix")
-
-# Roundings allowed per float leaf, at the leaf's peak magnitude. Basis:
-# floating-point. The stored values are CPU output of one machine; a different
-# platform vectorizes the same expression differently, so a few roundings of
-# the final products are allowed.
-_ROUNDINGS = 64
 
 
 def _two_bands():
@@ -115,6 +109,19 @@ def _case_scene_rates():
     )
 
 
+def _case_scene_rates_padded_planet():
+    scene = eqx.tree_at(lambda s: s.valid, _target_scene(1), jnp.array([True, False]))
+    quadrature = _two_bands()
+    return jaxedith.scene_rates(
+        _per_band_curves(),
+        scene,
+        _instrument(),
+        quadrature,
+        jnp.linspace(0.0, 730.0, 3),
+        resolution=_resolution(scene, quadrature),
+    )
+
+
 def _case_scene_rates_one_band():
     scene = _target_scene(2)
     quadrature = _quadrature()
@@ -137,6 +144,7 @@ CASES = {
     "one_band_unsupported": _case_one_band_unsupported,
     "scene_rates": _case_scene_rates,
     "scene_rates_one_band": _case_scene_rates_one_band,
+    "scene_rates_padded_planet": _case_scene_rates_padded_planet,
 }
 
 
@@ -149,37 +157,28 @@ def _leaves(record):
     return out
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
-def test_rates_match_the_stored_values(name):
-    """Fails if any field of ``Rates`` departs from the stored read of the case.
+@pytest.mark.medium
+def test_rates_match_the_stored_values(precision):
+    """Fails if any field of ``Rates`` departs from the stored read of a case.
 
     Basis: stored CPU output made by the code before the read was split by
     band and statistic. Integer and boolean leaves compare exactly and floats
-    to ``ulps(64, peak)`` of the leaf, which allows a different platform's
-    vectorization of the same products. The cases cover both inputs for the
-    planet, scenes with and without extended light, a finite stellar diameter,
-    per-band curves, warm emission, a planet outside the support and the scene
-    read over planets, bands and epochs.
+    to ``PeakUlps(64)``: the stored values are the output of one machine and a
+    different platform vectorizes the same products differently, so a few
+    roundings of the final products are allowed. The Mac difference
+    measures exactly zero in both lanes; the Linux runner passes at 64, and its
+    observed maximum is not recorded. The cases cover both inputs for the planet,
+    scenes with and without extended light, a finite stellar diameter,
+    per-band curves, warm emission, a planet outside the support, the scene
+    read over planets, bands and epochs, and a scene whose second planet is
+    absent (``valid`` False), which must read zero in every field and pixel
+    count with ``supported`` left as the support test.
     """
     if jax.default_backend() != "cpu":
         pytest.skip("the stored values are CPU output")
-    lane = "f64" if jax.config.jax_enable_x64 else "f32"
-    leaves = _leaves(CASES[name]())
-    prefix = f"{lane}/{name}/"
-    if os.environ.get("JAXEDITH_REGEN_GOLDEN"):
-        old = dict(np.load(STORED)) if STORED.exists() else {}
-        old = {k: v for k, v in old.items() if not k.startswith(prefix)}
-        old.update({prefix + k: v for k, v in leaves.items()})
-        STORED.parent.mkdir(exist_ok=True)
-        np.savez_compressed(STORED, **old)
-    stored = np.load(STORED)
-    keys = sorted(k[len(prefix) :] for k in stored.files if k.startswith(prefix))
-    assert keys == sorted(leaves)
-    for key in keys:
-        want, got = stored[prefix + key], leaves[key]
-        assert got.dtype == want.dtype and got.shape == want.shape, key
-        if np.issubdtype(want.dtype, np.inexact):
-            atol = float(ulps(_ROUNDINGS, np.abs(want).max(initial=0.0)))
-            np.testing.assert_allclose(got, want, rtol=0, atol=atol, err_msg=key)
-        else:
-            np.testing.assert_array_equal(got, want, err_msg=key)
+    values = {
+        f"{name}/{key}": leaf
+        for name, build in CASES.items()
+        for key, leaf in _leaves(build()).items()
+    }
+    stored_reference(STORED, precision, values, PeakUlps(64), "JAXEDITH_REGEN_GOLDEN")
