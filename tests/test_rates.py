@@ -186,7 +186,6 @@ def _read(curves=None, scene=None, instrument=None, quadrature=None, **kwargs):
         arguments.pop("east_arcsec"),
         arguments.pop("north_arcsec"),
         contrast=arguments.pop("contrast"),
-        time_d=0.0,
         sources=_sources(scene, quadrature),
     )
 
@@ -395,7 +394,6 @@ def test_a_traced_field_mask_counts_as_lit():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         ).planet
 
@@ -549,7 +547,6 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
         EAST,
         NORTH,
         contrast=CONTRAST,
-        time_d=0.0,
         sources=_sources(bare, _quadrature()),
     )
     np.testing.assert_array_equal(rates.local_zodi, 0.0)
@@ -567,7 +564,6 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=_sources(scene, quadrature),
         )
 
@@ -636,7 +632,6 @@ def test_sky_profile_support_is_required_only_for_extended_sources(
             east,
             0.0,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         )
 
@@ -733,7 +728,6 @@ def test_beyond_the_data_is_zero_and_unsupported_and_a_diameter_mismatch_raises(
             east,
             0.0,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         )
 
@@ -791,7 +785,6 @@ def test_curve_and_aperture_support_at_float32_neighbors(boundary, limit):
             east,
             0.0,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         )
 
@@ -859,7 +852,6 @@ def test_support_near_a_rounded_last_sample_is_the_same_in_both_lanes(last):
             east,
             0.0,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         ).supported
 
@@ -915,7 +907,6 @@ def test_transformations_are_finite_inside_the_data():
             east,
             north,
             contrast=contrast,
-            time_d=0.0,
             sources=sources,
         )
         return rates.planet[0, 0] + rates.exozodi[0, 0]
@@ -955,7 +946,6 @@ def test_a_large_batch_of_positions_compiles_once():
             east,
             north,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         ).planet
 
@@ -1027,7 +1017,7 @@ def planet_exposure_inputs():
     quadrature = _quadrature((BAND, Band(600.0, 700.0)))
     scene = _scene()
     common = (_curves(), scene, _instrument(), quadrature, EAST, NORTH)
-    keywords = dict(time_d=0.0, sources=_sources(scene, quadrature))
+    keywords = dict(sources=_sources(scene, quadrature))
     return common, keywords, jnp.array([5.0, 7.0]), jnp.array([100.0, 60.0])
 
 
@@ -1212,7 +1202,6 @@ def test_scene_rates_equals_the_loop_over_rates_and_compiles_once():
                 east[k, t],
                 north[k, t],
                 contrast=sources.contrast[:, :, k, t],
-                time_d=times[t],
                 sources=at_time,
             )
             for name in ("planet", "star_leakage", "local_zodi", "exozodi"):
@@ -1428,7 +1417,6 @@ def test_rates_requires_one_planet_input(kwargs):
                 quadrature,
                 EAST,
                 NORTH,
-                time_d=0.0,
                 sources=_sources(scene, quadrature),
                 **kwargs,
             )
@@ -1466,7 +1454,7 @@ def test_each_planet_input_alone_and_the_selected_keyword(by):
     scene, quadrature = _scene(), _quadrature()
     sources = _sources(scene, quadrature)
     given = {"contrast": CONTRAST} if by == "contrast" else {"planet": 3.0}
-    common = dict(time_d=0.0, sources=sources, **given)
+    common = dict(sources=sources, **given)
     first = jaxedith.rates(
         _curves(), scene, _instrument(), quadrature, EAST, NORTH, **common
     )
@@ -1632,7 +1620,7 @@ def test_exposure_time_uses_the_selected_configurations_own_detector(name):
     sources = _sources(scene, quadrature)
     frame, target = 60.0, 7.0
     args = (_curves(), scene, selected, quadrature, EAST, NORTH, CONTRAST)
-    keywords = dict(time_d=0.0, sources=sources)
+    keywords = dict(sources=sources)
     result = jaxedith.planet_exposure_time(
         *args,
         **keywords,
@@ -1690,7 +1678,6 @@ def test_the_wrong_view_refusal_is_the_optixstuff_one():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=_sources(scene, quadrature),
         )
     with pytest.raises(TypeError) as shared:
@@ -1721,7 +1708,6 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         ),
         lambda: scene_rates(
@@ -1749,7 +1735,6 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            time_d=0.0,
             sources=sources,
         ).planet
 
@@ -1918,3 +1903,48 @@ def test_scene_rates_compiles_once_across_targets_and_epochs(monkeypatch):
         resolution=_resolution(scene, quadrature),
     )
     assert seen == [(13,), (19,)]
+
+
+def test_the_read_time_comes_from_sources_and_a_pair_cannot_disagree():
+    """Fails if a time is taken beside ``sources`` or a record of other times is read.
+
+    Exact. ``time_d`` is no longer a keyword of the three scalar calculators; a
+    record of two times is refused naming its shapes; and the rate read from a
+    record built at a later time agrees with that column of ``scene_rates`` to
+    16 ULPs (the compiled map fuses differently).
+    """
+    scene, quadrature = _two_planet_scene(), _quadrature()
+    resolution = _resolution(scene, quadrature)
+    times = jnp.array([0.0, 40.0])
+    both = scene.sources(quadrature, resolution, times)
+    one = scene.sources(quadrature, resolution, times[1])
+    np.testing.assert_array_equal(one.time_d, times[1:])
+    east, north = scene.positions(times)
+    args = (_curves(), scene, _instrument(), quadrature, east[0, 1], north[0, 1])
+    required = dict(
+        target_snr=7.0,
+        time_s=3600.0,
+        frame_time_s=100.0,
+        post_processing=ox.PostProcessing(background_variance_factor=1.0),
+    )
+    for function, names in (
+        (jaxedith.rates, ()),
+        (jaxedith.planet_snr, ("time_s", "frame_time_s", "post_processing")),
+        (
+            jaxedith.planet_exposure_time,
+            ("target_snr", "frame_time_s", "post_processing"),
+        ),
+    ):
+        given = {name: required[name] for name in names}
+        with pytest.raises(TypeError, match="time_d"):
+            function(*args, contrast=CONTRAST, sources=one, time_d=times[1], **given)
+    with pytest.raises(ValueError, match=r"times of shape \(2,\)"):
+        jaxedith.rates(*args, contrast=CONTRAST, sources=both)
+    got = jaxedith.rates(*args, contrast=CONTRAST, sources=one)
+    every = jaxedith.scene_rates(
+        _curves(), scene, _instrument(), quadrature, times, resolution=resolution
+    )
+    assert float(got.exozodi[0, 0]) > 0
+    np.testing.assert_allclose(
+        got.exozodi[:, :], every.exozodi[:, :, 0, 1], rtol=float(ulps(16, 1.0))
+    )

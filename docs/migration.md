@@ -1,8 +1,8 @@
 # Moving from 4.0 to 5.0
 
-jaxedith 5.0 has two breaking changes: the analytic functions read hardware through
-a selected instrument view, not an `Instrument`, and the stellar-companion rate is
-named `field_sources`.
+jaxedith 5.0 has three breaking changes: the analytic functions read hardware through
+a selected instrument view, not an `Instrument`, the stellar-companion rate is
+named `field_sources`, and the time of a read comes from `sources`, not an argument.
 
 ## Hardware is read through a selected instrument
 
@@ -29,7 +29,6 @@ rates(
     e,
     n,
     contrast=c,
-    time_d=t,
     sources=s,
 )
 ```
@@ -67,3 +66,25 @@ from optixstuff.spectral import Band
 rates = ox.Rates((Band(500.0, 600.0),), "photon", planet=jnp.ones(1))
 field = rates.field_sources  # zero in the analytic rates
 ```
+
+## The time of a read comes from `sources`
+
+`skyscapes.Sources` now holds the times it was read at, `Sources.time_d`, days from the
+scene epoch. `rates`, `planet_snr` and `planet_exposure_time` no longer take `time_d`:
+they read the one time of `sources`. The argument only restated the time the
+record was built at, and a record from another time gave a wrong planet read without an
+error. `scene_rates` still takes `time_d` (shape `(T,)`), because it reads the sources
+itself. A `sources` that holds more than one time is refused.
+
+```python notest
+# 4.0
+sources = scene.sources(quadrature, resolution, t)
+rates(curves, scene, selected, quadrature, e, n, contrast=c, time_d=t, sources=sources)
+
+# 5.0
+sources = scene.sources(quadrature, resolution, t)
+rates(curves, scene, selected, quadrature, e, n, contrast=c, sources=sources)
+```
+
+What to change: delete the `time_d=` keyword from every call of the three functions.
+The time is the one given to `scene.sources`. Requires `skyscapes` with `Sources.time_d`.

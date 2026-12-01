@@ -65,7 +65,6 @@ def _case_planet():
         EAST,
         NORTH,
         planet=1.5e-3 * sources.star[0, 0],
-        time_d=0.0,
         sources=sources,
     )
 

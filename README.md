@@ -24,7 +24,7 @@ selected = observatory.select("imager")
 ```
 
 From an exposure event, `selected` is `observatory.select(exposure.instrument)`,
-`time_d` is `exposure.on_epoch(scene.epoch).time_d` and the quadrature is
+`sources` is read at `exposure.on_epoch(scene.epoch).time_d` and the quadrature is
 `sampling.quadrature`.
 
 The curves are read at the band-centre lambda/D for every node, so the response
@@ -55,8 +55,7 @@ rates = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     planet=planet_flux,
-    time_d=time_d,
-    sources=sources,  # node rows of the one time read
+    sources=sources,  # node rows of the one time read; it holds that time as sources.time_d
 )
 frame_time_s = jaxedith.photon_counting_frame_time(rates, selected.detector)
 time = ox.exposure_time(
@@ -109,7 +108,6 @@ time = jaxedith.planet_exposure_time(
     east_arcsec,
     north_arcsec,
     contrast,
-    time_d=time_d,
     sources=sources,
     target_snr=7.0,
     frame_time_s=frame_time_s,
@@ -123,7 +121,6 @@ snr = jaxedith.planet_snr(
     east_arcsec,
     north_arcsec,
     contrast,
-    time_d=time_d,
     sources=sources,
     time_s=3600.0,
     frame_time_s=frame_time_s,

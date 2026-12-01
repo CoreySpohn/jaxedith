@@ -210,6 +210,8 @@ def _at_time(sources: Sources, index) -> Sources:
     """Return ``sources`` holding only the time at ``index``, which may be traced."""
     held = jnp.take(sources.unscaled_star, index, axis=-1)[..., None]
     sources = eqx.tree_at(lambda s: s.unscaled_star, sources, held)
+    held = jnp.take(sources.time_d, index, axis=-1)[..., None]
+    sources = eqx.tree_at(lambda s: s.time_d, sources, held)
     if sources.local_zodi is not None:
         zodi = jnp.take(sources.local_zodi, index, axis=-1)[..., None]
         sources = eqx.tree_at(lambda s: s.local_zodi, sources, zodi)
@@ -226,7 +228,6 @@ def rates(
     *,
     contrast: ArrayLike | None = None,
     planet: ArrayLike | None = None,
-    time_d: ArrayLike,
     sources: Sources,
 ) -> ox.Rates:
     """Return one planet's aperture rates in photons/s/nm, fields ``(W, Q)``.
@@ -273,10 +274,10 @@ def rates(
 
     ``selected`` is ``observatory.select(name)``, a view held only for the call.
     A bare ``optixstuff.Instrument`` raises ``TypeError``, because only the view
-    knows the telescope pupil. ``time_d`` is days from the scene epoch and no
-    exposure event is taken. From an event, ``selected`` is
-    ``observatory.select(exposure.instrument)``, ``time_d`` is
-    ``exposure.on_epoch(scene.epoch).time_d`` and the quadrature is
+    knows the telescope pupil. The time of the read is ``sources.time_d``, days
+    from the scene epoch, and no exposure event is taken. From an event,
+    ``selected`` is ``observatory.select(exposure.instrument)``, ``sources`` is
+    read at ``exposure.on_epoch(scene.epoch).time_d`` and the quadrature is
     ``sampling.quadrature``.
 
     Curves supplied separately carry no pupil identity, so the route checks the
@@ -285,10 +286,11 @@ def rates(
 
     The function reads no source spectrum. ``F``, ``L_zodi`` and the star the
     disk is defined against are the node-effective rows of ``sources``, from
-    ``scene.sources(quadrature, resolution, time_d)`` at the one time read
-    here, so a tabulated star or local zodi is integrated exactly over each
-    band however few nodes it has. A scene read should pass the planet's
-    node-effective photon flux density from ``sources.planets`` as ``planet``.
+    ``scene.sources(quadrature, resolution, time_d)`` at the one time it holds
+    (``sources.time_d``), so a tabulated star or local zodi is integrated
+    exactly over each band however few nodes it has. A scene read should pass
+    the planet's node-effective photon flux density from ``sources.planets`` as
+    ``planet``.
     ``contrast`` states a hypothesis relative to ``sources.star``; a scalar
     is exact for a contrast that does not vary across the band. Build the quadrature
     with ``Quadrature.build(bands, *models, field_lod=0)``: the curves are read
@@ -329,9 +331,8 @@ def rates(
     point sources or field galaxies carry light (any ``valid`` slot) raises
     NotImplementedError: the curves do not model that light.
 
-    ``time_d`` is days from the scene epoch. The function is a pure scalar
-    read; batch it with ``jax.vmap`` over position and planet flux or contrast,
-    or read a whole scene with :func:`scene_rates`.
+    The function is a pure scalar read; batch it with ``jax.vmap`` over position
+    and planet flux or contrast, or read a whole scene with :func:`scene_rates`.
 
     Args:
         curves: Performance curves measured for this telescope, one
@@ -347,9 +348,10 @@ def rates(
             ``(W, Q)``. Mutually exclusive with ``planet``.
         planet: Planet photon flux density in photons/s/m^2/nm, scalar or
             broadcastable to ``(W, Q)``. Mutually exclusive with ``contrast``.
-        time_d: Time in days from the scene epoch.
-        sources: Node-effective sources of ``scene`` on ``quadrature`` at
-            ``time_d`` alone (shape ``T = 1``), from ``scene.sources``.
+        sources: Node-effective sources of ``scene`` on ``quadrature`` at one
+            time (``T = 1``), from ``scene.sources``. The record holds that
+            time as ``sources.time_d``, the time of the read, so no time is
+            given beside it.
 
     Returns:
         Aperture rates in photons/s/nm with fields of shape ``(W, Q)``,
@@ -363,11 +365,12 @@ def rates(
     _check_pupils(selected, per_band)
     nodes = quadrature.nodes_nm
     held = sources.unscaled_star.shape
-    if held != (*nodes.shape, 1):
+    if held != (*nodes.shape, 1) or sources.time_d.shape != (1,):
         raise ValueError(
-            f"sources hold star rows of shape {held}; rates reads one time on "
-            f"the nodes {nodes.shape}, so pass scene.sources(quadrature, "
-            "resolution, time_d) for this quadrature and a single time"
+            f"sources hold star rows of shape {held} at times of shape "
+            f"{sources.time_d.shape}; rates reads one time on the nodes "
+            f"{nodes.shape}, so pass scene.sources(quadrature, resolution, "
+            "time_d) for this quadrature and a single time"
         )
     return _read(
         per_band=per_band,
@@ -379,7 +382,6 @@ def rates(
         north=jnp.asarray(north_arcsec),
         contrast=contrast,
         planet=planet,
-        time_d=jnp.asarray(time_d),
         sources=sources,
     )
 
@@ -394,7 +396,6 @@ def _read(
     north,
     contrast,
     planet,
-    time_d,
     sources,
     valid=None,
 ):
@@ -404,6 +405,7 @@ def _read(
     count of an absent planet and leaves ``supported`` as the support test.
     """
     nodes = quadrature.nodes_nm
+    time_d = sources.time_d[0]
 
     def per_node(values):
         return jnp.broadcast_to(values, nodes.shape)
@@ -571,7 +573,7 @@ def _scene_rates_core(
     east, north = scene.positions(time_d, ephemeris=ephemeris)
     sources = scene.sources(quadrature, resolution, time_d, ephemeris=ephemeris)
 
-    def read(east_arcsec, north_arcsec, planet, valid, time, index):
+    def read(east_arcsec, north_arcsec, planet, valid, index):
         return _read(
             per_band=per_band,
             extended=extended,
@@ -582,19 +584,18 @@ def _scene_rates_core(
             north=north_arcsec,
             contrast=None,
             planet=planet,
-            time_d=time,
             sources=_at_time(sources, index),
             valid=valid,
         )
 
     over_times = jax.vmap(
-        read, in_axes=(0, 0, -1, None, 0, 0), out_axes=_mapped_axes(quadrature, -1)
+        read, in_axes=(0, 0, -1, None, 0), out_axes=_mapped_axes(quadrature, -1)
     )
     return jax.vmap(
         over_times,
-        in_axes=(0, 0, -2, 0, None, None),
+        in_axes=(0, 0, -2, 0, None),
         out_axes=_mapped_axes(quadrature, -2),
-    )(east, north, sources.planets, scene.valid, time_d, jnp.arange(time_d.size))
+    )(east, north, sources.planets, scene.valid, jnp.arange(time_d.size))
 
 
 def planet_exposure_time(
@@ -606,7 +607,6 @@ def planet_exposure_time(
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
     *,
-    time_d: ArrayLike,
     sources: Sources,
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
@@ -630,7 +630,6 @@ def planet_exposure_time(
         east_arcsec: As in :func:`rates`.
         north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        time_d: As in :func:`rates`.
         sources: As in :func:`rates`.
         target_snr: Target S/N, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
@@ -650,7 +649,6 @@ def planet_exposure_time(
         east_arcsec,
         north_arcsec,
         contrast=contrast,
-        time_d=time_d,
         sources=sources,
     )
     return ox.exposure_time(
@@ -671,7 +669,6 @@ def planet_snr(
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
     *,
-    time_d: ArrayLike,
     sources: Sources,
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
@@ -693,7 +690,6 @@ def planet_snr(
         east_arcsec: As in :func:`rates`.
         north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        time_d: As in :func:`rates`.
         sources: As in :func:`rates`.
         time_s: Live exposure time in seconds, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
@@ -712,7 +708,6 @@ def planet_snr(
         east_arcsec,
         north_arcsec,
         contrast=contrast,
-        time_d=time_d,
         sources=sources,
     )
     return ox.snr(

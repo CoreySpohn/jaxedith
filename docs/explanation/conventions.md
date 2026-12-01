@@ -67,6 +67,13 @@ density in photons/s/m^2/nm from `Sources.planets`.
 Alternatively, `contrast=` states a planet-to-star hypothesis relative to
 `sources.star` at the read time; exactly one of the two keywords is required.
 
+The read time is not an argument: `Sources` records the times it was read at in
+`sources.time_d` (days from the scene epoch), and `rates` reads the one time it
+holds from there, so a record cannot be paired with a different time. A record
+that holds several times, or rows for a different quadrature, is refused with a
+message naming the shapes. Read one time with `scene.sources(quadrature,
+resolution, time_d)` for a scalar `time_d`; `scene_rates` reads every time itself.
+
 ```python notest
 sources = scene.sources(quadrature, resolution, time_d)
 by_flux = jaxedith.rates(
@@ -77,7 +84,6 @@ by_flux = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     planet=sources.planets[:, :, 0, 0],
-    time_d=time_d,
     sources=sources,
 )
 by_contrast = jaxedith.rates(
@@ -88,7 +94,6 @@ by_contrast = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     contrast=1e-10,
-    time_d=time_d,
     sources=sources,
 )
 ```

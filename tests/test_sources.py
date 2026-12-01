@@ -264,7 +264,6 @@ def test_rates_reads_the_node_rows_and_not_the_scene_star():
         return jaxedith.rates(
             *args[:-1],
             contrast=args[-1],
-            time_d=0.0,
             sources=rows.sources(quadrature, resolution, 0.0),
         )
 
@@ -337,7 +336,6 @@ def test_scene_rates_equal_the_per_time_rates_and_run_under_jit_and_grad():
             east[0, t],
             north[0, t],
             contrast=sources.contrast[:, :, 0, t],
-            time_d=times[t],
             sources=scene.sources(quadrature, resolution, times[t]),
         )
         for name in ("planet", "star_leakage", "exozodi"):
@@ -406,6 +404,5 @@ def test_rates_refuse_sources_of_another_layout():
                 0.03,
                 0.04,
                 contrast=3e-10,
-                time_d=0.0,
                 sources=rows,
             )
