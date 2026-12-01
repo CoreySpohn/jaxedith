@@ -370,17 +370,17 @@ def rates(
             "resolution, time_d) for this quadrature and a single time"
         )
     return _read(
-        per_band,
-        extended,
-        scene,
-        selected,
-        quadrature,
-        jnp.asarray(east_arcsec),
-        jnp.asarray(north_arcsec),
-        contrast,
-        planet,
-        jnp.asarray(time_d),
-        sources,
+        per_band=per_band,
+        extended=extended,
+        scene=scene,
+        selected=selected,
+        quadrature=quadrature,
+        east=jnp.asarray(east_arcsec),
+        north=jnp.asarray(north_arcsec),
+        contrast=contrast,
+        planet=planet,
+        time_d=jnp.asarray(time_d),
+        sources=sources,
     )
 
 
@@ -450,7 +450,8 @@ def _read(
             quadrature, "photon", supported=flag, variance=variance, **stacked
         )
 
-    return statistic(False, statistic(True))
+    variance = statistic(True)
+    return statistic(False, variance)
 
 
 def scene_rates(
@@ -572,18 +573,18 @@ def _scene_rates_core(
 
     def read(east_arcsec, north_arcsec, planet, valid, time, index):
         return _read(
-            per_band,
-            extended,
-            scene,
-            selected,
-            quadrature,
-            east_arcsec,
-            north_arcsec,
-            None,
-            planet,
-            time,
-            _at_time(sources, index),
-            valid,
+            per_band=per_band,
+            extended=extended,
+            scene=scene,
+            selected=selected,
+            quadrature=quadrature,
+            east=east_arcsec,
+            north=north_arcsec,
+            contrast=None,
+            planet=planet,
+            time_d=time,
+            sources=_at_time(sources, index),
+            valid=valid,
         )
 
     over_times = jax.vmap(
