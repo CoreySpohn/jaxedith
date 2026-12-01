@@ -13,6 +13,8 @@ light of field point sources or field galaxies, so a scene that carries any
 (a ``valid`` slot) is refused rather than read with that light dropped.
 """
 
+from typing import NamedTuple
+
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -23,23 +25,11 @@ from hwoutils.numerics import COARSEST, roundoff
 from hwoutils.precision import like
 from jax import Array
 from jax.typing import ArrayLike
-from optixstuff import (
-    AbstractDetector,
-    ExposureTime,
-    PerformanceCurves,
-    PostProcessing,
-    Quadrature,
-    Rates,
-    Resolution,
-    SelectedInstrument,
-    require_selected,
-)
 from skyscapes import Scene
 from skyscapes.scene import Sources
 
 # A photon-counting EMCCD is run at 1 / 6.73 electrons per pixel per frame.
 _OCCUPANCY_DIVISOR = 6.73
-_READ_FIELDS = ("planet", "star_leakage", "local_zodi", "exozodi", "thermal")
 
 
 def _refuse_field_light(scene):
@@ -56,13 +46,15 @@ def _refuse_field_light(scene):
 def _curves_for_bands(curves, bands, scene):
     """Expand a shared record and check the scene's sources against it.
 
-    Extended sources need sky profiles, and field light is refused.
+    Extended sources need sky profiles, and field light is refused. Returns
+    the record of each band and whether the scene has extended sources.
     """
     _refuse_field_light(scene)
     per_band = curves if isinstance(curves, tuple) else (curves,) * len(bands)
     if len(per_band) != len(bands):
         raise ValueError("curves must be one record or one per band of the quadrature")
-    if scene.disk is not None or scene.local_zodi is not None:
+    extended = scene.disk is not None or scene.local_zodi is not None
+    if extended:
         for index, (band, record) in enumerate(zip(bands, per_band, strict=True)):
             if record.uniform_sky is None:
                 raise ValueError(
@@ -70,7 +62,13 @@ def _curves_for_bands(curves, bands, scene):
                     "uniform_sky profile, which a scene with a disk or a local "
                     "zodi needs"
                 )
-    return per_band
+    return per_band, extended
+
+
+def _check_pupils(selected, per_band):
+    """Check each distinct record's frame against the selected pupil."""
+    for record in {id(record): record for record in per_band}.values():
+        ox.check_pupil_matches_frame(selected.pupil, record.frame, source="curves")
 
 
 def _moments(record, separation, diameter, squared):
@@ -110,24 +108,102 @@ def _radial_support(angle, axes, extent, lod_arcsec):
     )
 
 
-def _terms(
-    moments, gain, star, zodi, disk, sky, contrast, planet, thermal, solid_angle
-):
+class _Nodes(NamedTuple):
+    """Per-node inputs of one band, each of shape (Q,).
+
+    Attributes:
+        gain: Effective collecting area in m^2.
+        star: Star photon flux density.
+        zodi: Local-zodi radiance.
+        disk: Disk radiance at the aperture centre.
+        thermal: Warm telescope photon rate per steradian.
+        contrast: Planet-to-star flux ratio, None when ``planet`` is given.
+        planet: Planet photon flux density, None when ``contrast`` is given.
+    """
+
+    gain: Array
+    star: Array
+    zodi: Array
+    disk: Array
+    thermal: Array
+    contrast: Array | None
+    planet: Array | None
+
+
+class _Geometry(NamedTuple):
+    """Where one band reads its record.
+
+    Attributes:
+        lod_arcsec: One lambda/D at the band centre, in arcsec.
+        separation: Planet separation in lambda/D, clipped into the table.
+        diameter: Star diameter in lambda/D.
+        sky: Sky transmission at the separation, 1.0 without extended sources.
+        inside: Whether the read is inside the measured support.
+    """
+
+    lod_arcsec: Array
+    separation: Array
+    diameter: Array
+    sky: Array | float
+    inside: Array
+
+
+def _terms(moments, node, sky, solid_angle):
     """Return the node fields of one band, each of shape (Q,).
 
     ``moments`` is (throughput, core area, leakage density) in the same
-    statistic, mean or squared weight, ``thermal`` the warm telescope's photon
-    rate per steradian and ``solid_angle`` the aperture in sr.
+    statistic, mean or squared weight, and ``solid_angle`` the aperture in sr.
     """
     throughput, area, density = moments
-    flux = gain * star
+    flux = node.gain * node.star
+    planet = node.gain * node.planet if node.contrast is None else flux * node.contrast
     return dict(
-        planet=(gain * planet if contrast is None else flux * contrast) * throughput,
+        planet=planet * throughput,
         star_leakage=flux * density * area,
-        local_zodi=gain * zodi * sky * solid_angle,
-        exozodi=gain * disk * sky * solid_angle,
-        thermal=thermal * solid_angle,
+        local_zodi=node.gain * node.zodi * sky * solid_angle,
+        exozodi=node.gain * node.disk * sky * solid_angle,
+        thermal=node.thermal * solid_angle,
     )
+
+
+def _band_geometry(record, band, sources, angle, support_angle, extended):
+    """Return the separation, sky transmission and support of one band."""
+    lod_arcsec = record.frame.lod_to_arcsec(band.center_nm)
+    separation = angle / lod_arcsec
+    diameter = sources.star_diameter_arcsec / lod_arcsec
+    first, last = record.separation_lod[0], record.separation_lod[-1]
+    radius = getattr(record.rule, "radius_lod", 0.0)
+    # Subtract the static lengths on the host before narrowing the limit.
+    extent = record.data_extent_lod - float(radius)
+    sky = 1.0
+    axes = (record.separation_lod,)
+    profile = record.uniform_sky if extended else None
+    if profile is not None:
+        low, high = profile.separation_lod[0], profile.separation_lod[-1]
+        axes += (profile.separation_lod,)
+        sky = profile.evaluate(
+            jnp.clip(separation, like(low, separation), like(high, separation))
+        )
+    inside = _radial_support(support_angle, axes, extent, lod_arcsec)
+    # Read inside the table so values and gradients stay finite; the
+    # unsupported reads are zeroed by the caller.
+    separation = jnp.clip(separation, like(first, separation), like(last, separation))
+    return _Geometry(lod_arcsec, separation, diameter, sky, inside)
+
+
+def _band_read(record, geometry, node, squared, keep, pixel_arcsec2):
+    """Return one band's node fields and ``n_pix`` in one statistic.
+
+    ``squared`` selects the squared-weight moments of ``record``. Where
+    ``keep`` is False every field and the pixel count are zero.
+    """
+    lod_arcsec = geometry.lod_arcsec
+    moments = _moments(record, geometry.separation, geometry.diameter, squared)
+    area = moments[1]
+    solid_angle = area * arcsec_to_rad(lod_arcsec) ** 2
+    fields = _terms(moments, node, geometry.sky, solid_angle)
+    fields["n_pix"] = area * lod_arcsec**2 / pixel_arcsec2
+    return {name: jnp.where(keep, value, 0.0) for name, value in fields.items()}
 
 
 def _at_time(sources: Sources, index) -> Sources:
@@ -141,10 +217,10 @@ def _at_time(sources: Sources, index) -> Sources:
 
 
 def rates(
-    curves: PerformanceCurves | tuple[PerformanceCurves, ...],
+    curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
-    selected: SelectedInstrument,
-    quadrature: Quadrature,
+    selected: ox.SelectedInstrument,
+    quadrature: ox.Quadrature,
     east_arcsec: ArrayLike,
     north_arcsec: ArrayLike,
     *,
@@ -152,7 +228,7 @@ def rates(
     planet: ArrayLike | None = None,
     time_d: ArrayLike,
     sources: Sources,
-) -> Rates:
+) -> ox.Rates:
     """Return one planet's aperture rates in photons/s/nm, fields ``(W, Q)``.
 
     The planet sits ``east_arcsec`` east and ``north_arcsec`` north of the
@@ -280,16 +356,11 @@ def rates(
         ``n_pix`` of shape ``(W,)``, the squared-weight rates in ``variance``
         and the per-band ``supported`` flag.
     """
-    require_selected(selected)
+    ox.require_selected(selected)
     if (contrast is None) == (planet is None):
         raise ValueError("give exactly one of contrast and planet")
-    bands = quadrature.bands
-    per_band = _curves_for_bands(curves, bands, scene)
-    for record in {id(record): record for record in per_band}.values():
-        ox.check_pupil_matches_frame(selected.pupil, record.frame, source="curves")
-
-    time_d = jnp.asarray(time_d)
-    east, north = jnp.asarray(east_arcsec), jnp.asarray(north_arcsec)
+    per_band, extended = _curves_for_bands(curves, quadrature.bands, scene)
+    _check_pupils(selected, per_band)
     nodes = quadrature.nodes_nm
     held = sources.unscaled_star.shape
     if held != (*nodes.shape, 1):
@@ -298,104 +369,99 @@ def rates(
             f"the nodes {nodes.shape}, so pass scene.sources(quadrature, "
             "resolution, time_d) for this quadrature and a single time"
         )
+    return _read(
+        per_band,
+        extended,
+        scene,
+        selected,
+        quadrature,
+        jnp.asarray(east_arcsec),
+        jnp.asarray(north_arcsec),
+        contrast,
+        planet,
+        jnp.asarray(time_d),
+        sources,
+    )
+
+
+def _read(
+    per_band,
+    extended,
+    scene,
+    selected,
+    quadrature,
+    east,
+    north,
+    contrast,
+    planet,
+    time_d,
+    sources,
+    valid=None,
+):
+    """Read one planet on every band after the host checks of :func:`rates`.
+
+    ``valid``, when given, is a boolean that zeroes every field and the pixel
+    count of an absent planet and leaves ``supported`` as the support test.
+    """
+    nodes = quadrature.nodes_nm
 
     def per_node(values):
         return jnp.broadcast_to(values, nodes.shape)
 
-    gain = per_node(selected.effective_area_m2(nodes))
-    star = per_node(sources.star[..., 0])
-    disk = per_node(
-        scene.photon_radiance_at(nodes, time_d, east, north, star=sources.node_star())
+    node = _Nodes(
+        gain=per_node(selected.effective_area_m2(nodes)),
+        star=per_node(sources.star[..., 0]),
+        zodi=per_node(
+            0.0 if sources.local_zodi is None else sources.local_zodi[..., 0]
+        ),
+        disk=per_node(
+            scene.photon_radiance_at(
+                nodes, time_d, east, north, star=sources.node_star()
+            )
+        ),
+        thermal=per_node(selected.thermal_photon_rate_per_sr(nodes)),
+        contrast=None if contrast is None else per_node(jnp.asarray(contrast)),
+        planet=None if planet is None else per_node(jnp.asarray(planet)),
     )
-    zodi = per_node(0.0 if sources.local_zodi is None else sources.local_zodi[..., 0])
-    thermal = per_node(selected.thermal_photon_rate_per_sr(nodes))
-    contrast = None if contrast is None else per_node(jnp.asarray(contrast))
-    planet = None if planet is None else per_node(jnp.asarray(planet))
     pixel_arcsec2 = selected.detector.pixel_scale_arcsec**2
     angle = jnp.hypot(east, north)
     # Use the same coordinate resolution for support in both lanes.
     support_angle = jnp.hypot(east.astype(COARSEST), north.astype(COARSEST))
-    extended = scene.disk is not None or scene.local_zodi is not None
+    geometry = [
+        _band_geometry(record, band, sources, angle, support_angle, extended)
+        for band, record in zip(quadrature.bands, per_band, strict=True)
+    ]
+    flag = jnp.stack([g.inside for g in geometry])
 
-    mean, variance, n_pix, n_pix_variance, supported = [], [], [], [], []
-    for w, (band, record) in enumerate(zip(bands, per_band, strict=True)):
-        lod_arcsec = record.frame.lod_to_arcsec(band.center_nm)
-        separation = angle / lod_arcsec
-        diameter = sources.star_diameter_arcsec / lod_arcsec
-        first, last = record.separation_lod[0], record.separation_lod[-1]
-        radius = getattr(record.rule, "radius_lod", 0.0)
-        # Subtract the static lengths on the host before narrowing the limit.
-        extent = record.data_extent_lod - float(radius)
-        sky = 1.0
-        axes = (record.separation_lod,)
-        profile = record.uniform_sky if extended else None
-        if profile is not None:
-            low, high = profile.separation_lod[0], profile.separation_lod[-1]
-            axes += (profile.separation_lod,)
-            sky = profile.evaluate(
-                jnp.clip(separation, like(low, separation), like(high, separation))
+    def statistic(squared, variance=None):
+        reads = [
+            _band_read(
+                record,
+                g,
+                jax.tree.map(lambda values, w=w: values[w], node),
+                squared,
+                g.inside if valid is None else g.inside & valid,
+                pixel_arcsec2,
             )
-        inside = _radial_support(support_angle, axes, extent, lod_arcsec)
-        outside = ~inside
-        # Read inside the table so values and gradients stay finite; the
-        # unsupported reads are zeroed below.
-        separation = jnp.clip(
-            separation, like(first, separation), like(last, separation)
+            for w, (record, g) in enumerate(zip(per_band, geometry, strict=True))
+        ]
+        stacked = jax.tree.map(lambda *bands: jnp.stack(bands), *reads)
+        return ox.Rates(
+            quadrature, "photon", supported=flag, variance=variance, **stacked
         )
-        for squared, fields_out, pixels_out in (
-            (False, mean, n_pix),
-            (True, variance, n_pix_variance),
-        ):
-            throughput, area, density = _moments(record, separation, diameter, squared)
-            solid_angle = area * arcsec_to_rad(lod_arcsec) ** 2
-            fields = _terms(
-                (throughput, area, density),
-                gain[w],
-                star[w],
-                zodi[w],
-                disk[w],
-                sky,
-                None if contrast is None else contrast[w],
-                None if planet is None else planet[w],
-                thermal[w],
-                solid_angle,
-            )
-            fields_out.append(
-                {name: jnp.where(outside, 0.0, v) for name, v in fields.items()}
-            )
-            pixels = area * lod_arcsec**2 / pixel_arcsec2
-            pixels_out.append(jnp.where(outside, 0.0, pixels))
-        supported.append(inside)
 
-    def stack(fields):
-        return {name: jnp.stack([band[name] for band in fields]) for name in fields[0]}
-
-    flag = jnp.stack(supported)
-    return Rates(
-        quadrature,
-        "photon",
-        n_pix=jnp.stack(n_pix),
-        variance=Rates(
-            quadrature,
-            "photon",
-            n_pix=jnp.stack(n_pix_variance),
-            supported=flag,
-            **stack(variance),
-        ),
-        supported=flag,
-        **stack(mean),
-    )
+    return statistic(False, statistic(True))
 
 
 def scene_rates(
-    curves: PerformanceCurves | tuple[PerformanceCurves, ...],
+    curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
-    selected: SelectedInstrument,
-    quadrature: Quadrature,
+    selected: ox.SelectedInstrument,
+    quadrature: ox.Quadrature,
     time_d: ArrayLike,
     *,
-    resolution: Resolution,
-) -> Rates:
+    resolution: ox.Resolution,
+) -> ox.Rates:
     """Return every planet of a scene at every time, in photons/s/nm.
 
     A ``jax.vmap`` of :func:`rates` over the scene's planets and the times:
@@ -446,25 +512,54 @@ def scene_rates(
         ``n_pix`` and ``supported`` of shape ``(W, K, T)``, and the
         squared-weight rates in ``variance``.
     """
-    require_selected(selected)
-    per_band = _curves_for_bands(curves, quadrature.bands, scene)
+    ox.require_selected(selected)
+    per_band, extended = _curves_for_bands(curves, quadrature.bands, scene)
     time_d = jnp.asarray(time_d)
     if time_d.ndim != 1:
         raise ValueError("time_d must have shape (T,)")
     if scene.batch_shape:
         raise ValueError("scene_rates reads one system; vmap it over a batch")
-    return _scene_rates_core(per_band, scene, selected, quadrature, time_d, resolution)
+    _check_pupils(selected, per_band)
+    return _scene_rates_core(
+        per_band, extended, scene, selected, quadrature, time_d, resolution
+    )
+
+
+def _mapped_axes(quadrature, axis):
+    """Return ``out_axes`` mapping every rate over ``axis``.
+
+    The quadrature and the zero ``field_sources`` do not depend on the mapped
+    inputs, so they stay unmapped.
+    """
+
+    def record(variance=None):
+        return ox.Rates(
+            quadrature, "photon", n_pix=0.0, supported=False, variance=variance
+        )
+
+    axes = jax.tree.map(lambda _: axis, record(record()))
+    return eqx.tree_at(
+        lambda r: (
+            r.quadrature,
+            r.field_sources,
+            r.variance.quadrature,
+            r.variance.field_sources,
+        ),
+        axes,
+        (None, None, None, None),
+    )
 
 
 @eqx.filter_jit
 def _scene_rates_core(
-    per_band: tuple[PerformanceCurves, ...],
+    per_band: tuple[ox.PerformanceCurves, ...],
+    extended: bool,
     scene: Scene,
-    selected: SelectedInstrument,
-    quadrature: Quadrature,
+    selected: ox.SelectedInstrument,
+    quadrature: ox.Quadrature,
     time_d: Array,
-    resolution: Resolution,
-) -> Rates:
+    resolution: ox.Resolution,
+) -> ox.Rates:
     """Compiled body of :func:`scene_rates`, after host validation.
 
     Array leaves are traced, so scenes that differ only in values share one
@@ -474,51 +569,38 @@ def _scene_rates_core(
     ephemeris = scene.ephemeris(time_d)
     east, north = scene.positions(time_d, ephemeris=ephemeris)
     sources = scene.sources(quadrature, resolution, time_d, ephemeris=ephemeris)
-    planet = sources.planets
 
-    def read(east_arcsec, north_arcsec, planet, time, index):
-        record = rates(
+    def read(east_arcsec, north_arcsec, planet, valid, time, index):
+        return _read(
             per_band,
+            extended,
             scene,
             selected,
             quadrature,
             east_arcsec,
             north_arcsec,
-            planet=planet,
-            time_d=time,
-            sources=_at_time(sources, index),
-        )
-        return tuple(
-            (*(getattr(r, name) for name in _READ_FIELDS), r.n_pix, r.supported)
-            for r in (record, record.variance)
+            None,
+            planet,
+            time,
+            _at_time(sources, index),
+            valid,
         )
 
-    over_times = jax.vmap(read, in_axes=(0, 0, -1, 0, 0), out_axes=-1)
-    mean, variance = jax.vmap(over_times, in_axes=(0, 0, -2, None, None), out_axes=-2)(
-        east, north, planet, time_d, jnp.arange(time_d.size)
+    over_times = jax.vmap(
+        read, in_axes=(0, 0, -1, None, 0, 0), out_axes=_mapped_axes(quadrature, -1)
     )
-
-    def build(values, variance=None):
-        *fields, n_pix, supported = values
-        fields = [jnp.where(scene.valid[:, None], v, 0.0) for v in fields]
-        n_pix = jnp.where(scene.valid[:, None], n_pix, 0.0)
-        return Rates(
-            quadrature,
-            "photon",
-            **dict(zip(_READ_FIELDS, fields, strict=True)),
-            n_pix=n_pix,
-            variance=variance,
-            supported=supported,
-        )
-
-    return build(mean, build(variance))
+    return jax.vmap(
+        over_times,
+        in_axes=(0, 0, -2, 0, None, None),
+        out_axes=_mapped_axes(quadrature, -2),
+    )(east, north, sources.planets, scene.valid, time_d, jnp.arange(time_d.size))
 
 
 def planet_exposure_time(
-    curves: PerformanceCurves | tuple[PerformanceCurves, ...],
+    curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
-    selected: SelectedInstrument,
-    quadrature: Quadrature,
+    selected: ox.SelectedInstrument,
+    quadrature: ox.Quadrature,
     east_arcsec: ArrayLike,
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
@@ -527,8 +609,8 @@ def planet_exposure_time(
     sources: Sources,
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
-    post_processing: PostProcessing,
-) -> ExposureTime:
+    post_processing: ox.PostProcessing,
+) -> ox.ExposureTime:
     """Return the live time reaching ``target_snr`` for one planet.
 
     The one-call entry point for the scalar calculators, for the single planet
@@ -540,19 +622,15 @@ def planet_exposure_time(
     meaning of ``valid``.
 
     Args:
-        curves: Performance curves measured for this telescope, one
-            record or a tuple with one per band of ``quadrature``. Each band
-            reads sky transmission from its record.
-        scene: Scene holding the star, the planets and any disk or local zodi.
-        selected: Selected instrument, ``observatory.select(name)``, supplying
-            the collecting area, detector pixel scale and any warm emission.
-        quadrature: Spectral bands and their wavelength nodes in nm.
-        east_arcsec: Planet offset east of the star in arcsec.
-        north_arcsec: Planet offset north of the star in arcsec.
+        curves: As in :func:`rates`.
+        scene: As in :func:`rates`.
+        selected: As in :func:`rates`.
+        quadrature: As in :func:`rates`.
+        east_arcsec: As in :func:`rates`.
+        north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        time_d: Time in days from the scene epoch.
-        sources: Node-effective sources of ``scene`` on ``quadrature`` at
-            ``time_d`` alone, from ``scene.sources``; see :func:`rates`.
+        time_d: As in :func:`rates`.
+        sources: As in :func:`rates`.
         target_snr: Target S/N, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
@@ -584,10 +662,10 @@ def planet_exposure_time(
 
 
 def planet_snr(
-    curves: PerformanceCurves | tuple[PerformanceCurves, ...],
+    curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
-    selected: SelectedInstrument,
-    quadrature: Quadrature,
+    selected: ox.SelectedInstrument,
+    quadrature: ox.Quadrature,
     east_arcsec: ArrayLike,
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
@@ -596,7 +674,7 @@ def planet_snr(
     sources: Sources,
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
-    post_processing: PostProcessing,
+    post_processing: ox.PostProcessing,
 ) -> Array:
     """Return one planet's S/N per band after ``time_s`` live seconds.
 
@@ -607,19 +685,15 @@ def planet_snr(
     arithmetic of its own.
 
     Args:
-        curves: Performance curves measured for this telescope, one
-            record or a tuple with one per band of ``quadrature``. Each band
-            reads sky transmission from its record.
-        scene: Scene holding the star, the planets and any disk or local zodi.
-        selected: Selected instrument, ``observatory.select(name)``, supplying
-            the collecting area, detector pixel scale and any warm emission.
-        quadrature: Spectral bands and their wavelength nodes in nm.
-        east_arcsec: Planet offset east of the star in arcsec.
-        north_arcsec: Planet offset north of the star in arcsec.
+        curves: As in :func:`rates`.
+        scene: As in :func:`rates`.
+        selected: As in :func:`rates`.
+        quadrature: As in :func:`rates`.
+        east_arcsec: As in :func:`rates`.
+        north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        time_d: Time in days from the scene epoch.
-        sources: Node-effective sources of ``scene`` on ``quadrature`` at
-            ``time_d`` alone, from ``scene.sources``; see :func:`rates`.
+        time_d: As in :func:`rates`.
+        sources: As in :func:`rates`.
         time_s: Live exposure time in seconds, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
@@ -649,7 +723,7 @@ def planet_snr(
     )
 
 
-def photon_counting_frame_time(rates: Rates, detector: AbstractDetector) -> Array:
+def photon_counting_frame_time(rates: ox.Rates, detector: ox.AbstractDetector) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
 
     The frame time at which a photon-counting EMCCD sees a mean of 1/6.73
