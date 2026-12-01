@@ -1780,3 +1780,126 @@ def test_the_curve_only_route_leaves_the_pupil_identity_unverified():
         )
         reads.append(_read(instrument=selected).planet)
     np.testing.assert_array_equal(reads[0], reads[1])
+
+
+def _target_scene(k):
+    """A two-planet scene that differs with ``k`` in values only."""
+    scene = _two_planet_scene()
+    f = float(k)
+    return Scene.from_classical(
+        FlatStar(flux_phot_per_nm_m2=FLUX * (1.0 + 0.07 * f)),
+        scene.planets,
+        star_mass_Msun=0.8 + 0.04 * f,
+        planet_mass_Msun=jnp.array([3e-6, 1e-5]),
+        dist_pc=DIST_PC * (1.0 + 0.11 * f),
+        epoch=Epoch(2451545.0),
+        ra_deg=100.0 + 9.0 * f,
+        dec_deg=-20.0 + 3.0 * f,
+        a_AU=jnp.array([1.0 + 0.05 * f, 2.0 - 0.03 * f]),
+        e=jnp.array([0.0, 0.1]),
+        W_rad=0.1 * f,
+        i_rad=jnp.array([0.3 + 0.05 * f, 0.6]),
+        w_rad=0.2 * f,
+        M0_rad=jnp.array([0.4 * f, 1.0 + 0.3 * f]),
+        disk=AYOExozodi(level_zodis=3.0 + 0.2 * f),
+        local_zodi=AYOZodi(),
+    )
+
+
+# Observed maximum relative differences between the compiled and eager reads over
+# the 150-target yield set (12 epochs): rates 7.9e-6 in float32 and 1.5e-14 in
+# float64, exposure time 1.5e-5 and 3.0e-14. XLA fuses and contracts
+# multiply-adds in the compiled program; no sum is reordered. The rate bounds
+# are the stated rtol; the exposure-time bounds are four times the observed.
+_COMPILED_RTOL = {"float32": 1e-5, "float64": 1e-12}
+_COMPILED_RTOL_TIME = {"float32": 6e-5, "float64": 1.2e-13}
+
+
+@pytest.mark.medium(
+    reason="The eager reference dispatches every op, about 4 s per target"
+)
+def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
+    """Fails if the compiled core of scene_rates differs from the eager read.
+
+    Basis: two targets that differ in distance, orbits, star flux and zodi
+    level, three epochs and two bands, every field of ``Rates`` and of its
+    ``variance`` compared with the same function run with jit disabled. The
+    only change is compilation, which may contract multiply-adds, so the bound
+    is rtol 1e-12 in float64 and 1e-5 in float32 with no sum reordered. The
+    exposure time to SNR 7 is compared at four times the observed maximum.
+    """
+    curves, instrument = _curves(), _instrument()
+    quadrature = _quadrature((BAND, Band(600.0, 700.0)))
+    times = jnp.linspace(0.0, 730.0, 3)
+    lane = "float64" if jax.config.jax_enable_x64 else "float32"
+    rtol, rtol_time = _COMPILED_RTOL[lane], _COMPILED_RTOL_TIME[lane]
+    for k in range(2):
+        scene = _target_scene(k)
+        resolution = _resolution(scene, quadrature)
+        args = (curves, scene, instrument, quadrature, times)
+        got = jaxedith.scene_rates(*args, resolution=resolution)
+        with jax.disable_jit():
+            want = jaxedith.scene_rates(*args, resolution=resolution)
+        for record, expected in ((got, want), (got.variance, want.variance)):
+            for name in (*_READ_NAMES, "n_pix"):
+                np.testing.assert_allclose(
+                    getattr(record, name), getattr(expected, name), rtol=rtol, atol=0
+                )
+            np.testing.assert_array_equal(record.supported, expected.supported)
+        times_s = [
+            ox.exposure_time(
+                instrument.detector.electrons(read),
+                instrument.detector,
+                7.0,
+                frame_time_s=1000.0,
+                post_processing=ox.PostProcessing(
+                    speckle_residual_fraction=0.0,
+                    exozodi_residual_fraction=0.0,
+                    background_variance_factor=1.0,
+                ),
+            ).time_s
+            for read in (got, want)
+        ]
+        np.testing.assert_allclose(
+            times_s[0], times_s[1], rtol=rtol_time, atol=0, equal_nan=True
+        )
+
+
+_READ_NAMES = ("planet", "star_leakage", "local_zodi", "exozodi")
+
+
+def test_scene_rates_compiles_once_across_targets_and_epochs(monkeypatch):
+    """Fails if targets or epochs that differ only in value retrace the core.
+
+    Exact trace counts: ``Scene.sources`` runs once per trace of the compiled
+    core. Ten targets and two epoch vectors of seven epochs give one trace; an
+    epoch vector of eleven epochs gives exactly one more.
+    """
+    seen = []
+    original = Scene.sources
+
+    def counting(self, quadrature, resolution, time_d, **kwargs):
+        seen.append(jnp.shape(time_d))
+        return original(self, quadrature, resolution, time_d, **kwargs)
+
+    monkeypatch.setattr(Scene, "sources", counting)
+    curves, instrument = _curves(), _instrument()
+    quadrature = _quadrature((BAND, Band(600.0, 700.0)))
+    for k in range(10):
+        scene = _target_scene(k)
+        resolution = _resolution(scene, quadrature)
+        for times in (jnp.linspace(0.0, 700.0, 7), jnp.linspace(5.0, 720.0, 7) + k):
+            jaxedith.scene_rates(
+                curves, scene, instrument, quadrature, times, resolution=resolution
+            )
+    assert seen == [(7,)]
+    scene = _target_scene(3)
+    jaxedith.scene_rates(
+        curves,
+        scene,
+        instrument,
+        quadrature,
+        jnp.linspace(0.0, 700.0, 11),
+        resolution=_resolution(scene, quadrature),
+    )
+    assert seen == [(7,), (11,)]

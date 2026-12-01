@@ -456,6 +456,24 @@ def scene_rates(
         raise ValueError("time_d must have shape (T,)")
     if scene.batch_shape:
         raise ValueError("scene_rates reads one system; vmap it over a batch")
+    return _scene_rates_core(per_band, scene, selected, quadrature, time_d, resolution)
+
+
+@eqx.filter_jit
+def _scene_rates_core(
+    per_band: tuple[PerformanceCurves, ...],
+    scene: Scene,
+    selected: SelectedInstrument,
+    quadrature: Quadrature,
+    time_d: Array,
+    resolution: Resolution,
+) -> Rates:
+    """Compiled body of :func:`scene_rates`, after host validation.
+
+    Array leaves are traced, so scenes that differ only in values share one
+    program; it retraces on a changed quadrature size, epoch count, planet
+    count or any static structure.
+    """
     ephemeris = scene.ephemeris(time_d)
     east, north = scene.positions(time_d, ephemeris=ephemeris)
     sources = scene.sources(quadrature, resolution, time_d, ephemeris=ephemeris)
