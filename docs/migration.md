@@ -70,7 +70,7 @@ field = rates.field_sources  # zero in the analytic rates
 
 ## The time of a read comes from `sources`
 
-`skyscapes.Sources` now holds the times it was read at, `Sources.times_d`, days from the
+`skyscapes.scene.Sources` now holds the times it was read at, `Sources.times_d`, days from the
 scene epoch. `rates`, `planet_snr` and `planet_exposure_time` no longer take `time_d`:
 they read the one time of `sources`. The argument only restated the time the
 record was built at, and a time that disagreed with the record gave a wrong disk read
@@ -104,6 +104,14 @@ those the record froze, and `quadrature` must be the rule that built it. A misma
 under `jax.jit`, or one stored before the stamps existed) emit one
 `hwoutils.provenance.UnverifiedWarning` on concrete inputs. `scene_rates` builds its own
 pair and is unchanged.
+
+The stamps are bitwise digests of what the record was built from, so a record narrowed
+to another precision after it was built (or built from an owner that was then changed)
+no longer matches its owners: the check refuses the pair and says to rebuild. Narrow the
+scene and the band rule first and call `scene.sources` on them in the lane you read in.
+A batched `Scene` is digested whole: check a batched record against the batched scene,
+not a slice. A band rule made by hand (`Quadrature.monochromatic`) has no layout, which
+the record stamps as a known absence, so it reads without a warning.
 
 ```python notest
 # 5.0, before
