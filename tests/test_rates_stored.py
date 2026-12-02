@@ -156,22 +156,28 @@ def _leaves(record):
     return out
 
 
+# tol: algorithm, 4x the Linux maximum of the stored rates (17.8 ulps float32)
+_STORED_ULPS = {"float32": 72, "float64": 64}
+
+
 @pytest.mark.medium
 def test_rates_match_the_stored_values(precision):
     """Fails if any field of ``Rates`` departs from the stored read of a case.
 
     Basis: stored CPU output made by the code before the read was split by
     band and statistic. Integer and boolean leaves compare exactly and floats
-    to ``PeakUlps(64)``: the stored values are the output of one machine and a
+    to ``PeakUlps(n)``: the stored values are the output of one machine and a
     different platform vectorizes the same products differently, so a few
     roundings of the final products are allowed. The Mac difference
-    measures exactly zero in both lanes; the Linux runner passes at 64, and its
-    observed maximum is not recorded. The cases cover both inputs for the planet,
-    scenes with and without extended light, a finite stellar diameter,
-    per-band curves, warm emission, a planet outside the support, the scene
-    read over planets, bands and epochs, and a scene whose second planet is
-    absent (``valid`` False), which must read zero in every field and pixel
-    count with ``supported`` left as the support test.
+    measures exactly zero in both lanes. The Linux runner's worst key
+    (``bands_supported/mean.local_zodi``) differs by 17.8 roundings in float32 and
+    1.8 in float64, so ``n`` is 72 in float32 (four times 17.8, rounded up) and
+    stays 64 in float64 (four times 1.8 is below it). The cases cover both
+    inputs for the planet, scenes with and without extended light, a finite
+    stellar diameter, per-band curves, warm emission, a planet outside the
+    support, the scene read over planets, bands and epochs, and a scene whose
+    second planet is absent (``valid`` False), which must read zero in every
+    field and pixel count with ``supported`` left as the support test.
     """
     if jax.default_backend() != "cpu":
         pytest.skip("the stored values are CPU output")
@@ -180,4 +186,5 @@ def test_rates_match_the_stored_values(precision):
         for name, build in CASES.items()
         for key, leaf in _leaves(build()).items()
     }
-    stored_reference(STORED, precision, values, PeakUlps(64), "JAXEDITH_REGEN_GOLDEN")
+    bound = PeakUlps(_STORED_ULPS[np.dtype(precision).name])
+    stored_reference(STORED, precision, values, bound, "JAXEDITH_REGEN_GOLDEN")
