@@ -346,6 +346,10 @@ def rates(
     ``check_sources`` on the host first. Turn the warning into an error for a
     strict run with
     ``warnings.simplefilter("error", hwoutils.provenance.UnverifiedWarning)``.
+    Inputs closed over by a ``jax.jit`` or ``jax.vmap`` of the positions are
+    still concrete, so the warning fires once per trace and names a line inside
+    the traced function; check on the host first and filter it there if the
+    labels are known.
 
     The function is a pure scalar read; batch it with ``jax.vmap`` over position
     and planet flux or contrast, or read a whole scene with :func:`scene_rates`.
