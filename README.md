@@ -48,6 +48,7 @@ planet_flux = sources.planets[:, :, planet, 0]  # (W, Q), photons/s/m^2/nm
 contrast = 1e-10  # an optional hypothesis for the one-call contrast calculators
 
 rates = jaxedith.rates(
+    sources,  # node rows of the one time read; it holds that time as sources.times_d
     curves,
     scene,
     selected,
@@ -55,7 +56,6 @@ rates = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     planet=planet_flux,
-    sources=sources,  # node rows of the one time read; it holds that time as sources.time_d
 )
 frame_time_s = jaxedith.photon_counting_frame_time(rates, selected.detector)
 time = ox.exposure_time(
@@ -101,6 +101,7 @@ only where that contrast implies the same planet flux at the nodes:
 
 ```python notest
 time = jaxedith.planet_exposure_time(
+    sources,
     curves,
     scene,
     selected,
@@ -108,12 +109,12 @@ time = jaxedith.planet_exposure_time(
     east_arcsec,
     north_arcsec,
     contrast,
-    sources=sources,
     target_snr=7.0,
     frame_time_s=frame_time_s,
     post_processing=ox.PostProcessing(1 / 30, 0.0, background_variance_factor=2.0),
 )
 snr = jaxedith.planet_snr(
+    sources,
     curves,
     scene,
     selected,
@@ -121,7 +122,6 @@ snr = jaxedith.planet_snr(
     east_arcsec,
     north_arcsec,
     contrast,
-    sources=sources,
     time_s=3600.0,
     frame_time_s=frame_time_s,
     post_processing=ox.PostProcessing(1 / 30, 0.0, background_variance_factor=2.0),

@@ -1,8 +1,9 @@
 # Moving from 4.0 to 5.0
 
-jaxedith 5.0 has three breaking changes: the analytic functions read hardware through
+jaxedith 5.0 has four breaking changes: the analytic functions read hardware through
 a selected instrument view, not an `Instrument`, the stellar-companion rate is
-named `field_sources`, and the time of a read comes from `sources`, not an argument.
+named `field_sources`, the time of a read comes from `sources`, not an argument, and
+`sources` is the first argument and is checked against the scene and quadrature.
 
 ## Hardware is read through a selected instrument
 
@@ -22,6 +23,7 @@ observatory = ox.Observatory(
     (ox.Instrument("imager", coronagraph=coronagraph, detector=detector),),
 )
 rates(
+    s,
     curves,
     scene,
     observatory.select("imager"),
@@ -29,7 +31,6 @@ rates(
     e,
     n,
     contrast=c,
-    sources=s,
 )
 ```
 
@@ -69,7 +70,7 @@ field = rates.field_sources  # zero in the analytic rates
 
 ## The time of a read comes from `sources`
 
-`skyscapes.Sources` now holds the times it was read at, `Sources.time_d`, days from the
+`skyscapes.Sources` now holds the times it was read at, `Sources.times_d`, days from the
 scene epoch. `rates`, `planet_snr` and `planet_exposure_time` no longer take `time_d`:
 they read the one time of `sources`. The argument only restated the time the
 record was built at, and a time that disagreed with the record gave a wrong disk read
@@ -86,8 +87,33 @@ rates(curves, scene, selected, quadrature, e, n, contrast=c, time_d=t, sources=s
 
 # 5.0
 sources = scene.sources(quadrature, resolution, t)
-rates(curves, scene, selected, quadrature, e, n, contrast=c, sources=sources)
+rates(sources, curves, scene, selected, quadrature, e, n, contrast=c)
 ```
 
 What to change: delete the `time_d=` keyword from every call of the three functions.
-The time is the one given to `scene.sources`. Requires `skyscapes` with `Sources.time_d`.
+The time is the one given to `scene.sources`. Requires `skyscapes` with `Sources.times_d`.
+
+## `sources` comes first and is checked
+
+`rates`, `planet_snr` and `planet_exposure_time` take `sources` as their first positional
+argument and no longer accept it as a keyword after the others. A product is read first,
+beside the live owner it was built from, and the pair is checked with
+`skyscapes.scene.check_sources`: the star, the frame and the local zodi of `scene` must be
+those the record froze, and `quadrature` must be the rule that built it. A mismatch raises
+`hwoutils.provenance.StampMismatchError`; facts that cannot be verified (a record built
+under `jax.jit`, or one stored before the stamps existed) emit one
+`hwoutils.provenance.UnverifiedWarning` on concrete inputs. `scene_rates` builds its own
+pair and is unchanged.
+
+```python notest
+# 5.0, before
+rates(curves, scene, selected, quadrature, e, n, contrast=c, sources=sources)
+
+# 5.0, after
+rates(sources, curves, scene, selected, quadrature, e, n, contrast=c)
+```
+
+What to change: move the `sources` argument to the front of every call of the three
+functions. Rebuild any record that raises with `scene.sources` for the scene and
+quadrature you read it with, and build records on the host (outside `jax.jit`) so that
+they carry the scene digests.

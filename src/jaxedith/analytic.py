@@ -21,12 +21,14 @@ import jax.numpy as jnp
 import numpy as np
 import optixstuff as ox
 from hwoutils.conversions import arcsec_to_rad
+from hwoutils.leaves import is_concrete
 from hwoutils.numerics import COARSEST, roundoff
 from hwoutils.precision import like
+from hwoutils.provenance import warn_unverified
 from jax import Array
 from jax.typing import ArrayLike
 from skyscapes import Scene
-from skyscapes.scene import Sources
+from skyscapes.scene import Sources, check_sources
 
 # A photon-counting EMCCD is run at 1 / 6.73 electrons per pixel per frame.
 _OCCUPANCY_DIVISOR = 6.73
@@ -210,8 +212,8 @@ def _at_time(sources: Sources, index) -> Sources:
     """Return ``sources`` holding only the time at ``index``, which may be traced."""
     held = jnp.take(sources.unscaled_star, index, axis=-1)[..., None]
     sources = eqx.tree_at(lambda s: s.unscaled_star, sources, held)
-    held = jnp.take(sources.time_d, index, axis=-1)[..., None]
-    sources = eqx.tree_at(lambda s: s.time_d, sources, held)
+    held = jnp.take(sources.times_d, index, axis=-1)[..., None]
+    sources = eqx.tree_at(lambda s: s.times_d, sources, held)
     if sources.local_zodi is not None:
         zodi = jnp.take(sources.local_zodi, index, axis=-1)[..., None]
         sources = eqx.tree_at(lambda s: s.local_zodi, sources, zodi)
@@ -219,6 +221,7 @@ def _at_time(sources: Sources, index) -> Sources:
 
 
 def rates(
+    sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
     selected: ox.SelectedInstrument,
@@ -228,7 +231,6 @@ def rates(
     *,
     contrast: ArrayLike | None = None,
     planet: ArrayLike | None = None,
-    sources: Sources,
 ) -> ox.Rates:
     """Return one planet's aperture rates in photons/s/nm, fields ``(W, Q)``.
 
@@ -274,7 +276,7 @@ def rates(
 
     ``selected`` is ``observatory.select(name)``, a view held only for the call.
     A bare ``optixstuff.Instrument`` raises ``TypeError``, because only the view
-    knows the telescope pupil. The time of the read is ``sources.time_d``, days
+    knows the telescope pupil. The time of the read is ``sources.times_d``, days
     from the scene epoch, and no exposure event is taken. From an event,
     ``selected`` is ``observatory.select(exposure.instrument)``, ``sources`` is
     read at ``exposure.on_epoch(scene.epoch).time_d`` and the quadrature is
@@ -287,7 +289,7 @@ def rates(
     The function reads no source spectrum. ``F``, ``L_zodi`` and the star the
     disk is defined against are the node-effective rows of ``sources``, from
     ``scene.sources(quadrature, resolution, time_d)`` at the one time it holds
-    (``sources.time_d``), so a tabulated star or local zodi is integrated
+    (``sources.times_d``), so a tabulated star or local zodi is integrated
     exactly over each band however few nodes it has. A scene read should pass
     the planet's node-effective photon flux density from ``sources.planets`` as
     ``planet``.
@@ -331,10 +333,28 @@ def rates(
     point sources or field galaxies carry light (any ``valid`` slot) raises
     NotImplementedError: the curves do not model that light.
 
+    ``sources`` is read first, beside the live ``scene`` and ``quadrature`` it
+    was built from, and the pair is checked with
+    ``skyscapes.scene.check_sources``: the star, the frame and the local zodi
+    the record froze must be those of ``scene`` (the disk, the planets and the
+    field sources are read live and not stamped), and the band rule must be
+    ``quadrature``. A different scene or a rule with the same node count and
+    other bands raises ``hwoutils.provenance.StampMismatchError``. Facts that
+    cannot be verified (a record built under ``jax.jit``, or a record stored
+    before the stamps existed) emit one ``hwoutils.provenance.UnverifiedWarning``
+    on concrete inputs; under a trace the read is silent, so call
+    ``check_sources`` on the host first. Turn the warning into an error for a
+    strict run with
+    ``warnings.simplefilter("error", hwoutils.provenance.UnverifiedWarning)``.
+
     The function is a pure scalar read; batch it with ``jax.vmap`` over position
     and planet flux or contrast, or read a whole scene with :func:`scene_rates`.
 
     Args:
+        sources: Node-effective sources of ``scene`` on ``quadrature`` at one
+            time (``T = 1``), from ``scene.sources``. The record holds that
+            time as ``sources.times_d``, the time of the read, so no time is
+            given beside it.
         curves: Performance curves measured for this telescope, one
             record or a tuple with one per band of ``quadrature``. Each band
             reads sky transmission from its record.
@@ -348,16 +368,52 @@ def rates(
             ``(W, Q)``. Mutually exclusive with ``planet``.
         planet: Planet photon flux density in photons/s/m^2/nm, scalar or
             broadcastable to ``(W, Q)``. Mutually exclusive with ``contrast``.
-        sources: Node-effective sources of ``scene`` on ``quadrature`` at one
-            time (``T = 1``), from ``scene.sources``. The record holds that
-            time as ``sources.time_d``, the time of the read, so no time is
-            given beside it.
 
     Returns:
         Aperture rates in photons/s/nm with fields of shape ``(W, Q)``,
         ``n_pix`` of shape ``(W,)``, the squared-weight rates in ``variance``
         and the per-band ``supported`` flag.
+
+    Raises:
+        ValueError: Both or neither of ``contrast`` and ``planet`` are given,
+            or ``sources`` do not hold one time on the nodes of ``quadrature``.
+        NotImplementedError: The scene has lit field sources or field galaxies.
+        TypeError: ``selected`` is not the view of ``Observatory.select``.
+        hwoutils.provenance.StampMismatchError: ``sources`` were built from
+            another scene or band rule.
+
+    Warns:
+        hwoutils.provenance.UnverifiedWarning: Some build facts of ``sources``
+            could not be verified on concrete inputs.
     """
+    return _rates(
+        sources,
+        curves,
+        scene,
+        selected,
+        quadrature,
+        east_arcsec,
+        north_arcsec,
+        contrast=contrast,
+        planet=planet,
+        stacklevel=4,
+    )
+
+
+def _rates(
+    sources,
+    curves,
+    scene,
+    selected,
+    quadrature,
+    east_arcsec,
+    north_arcsec,
+    *,
+    contrast,
+    planet,
+    stacklevel,
+):
+    """Body of :func:`rates`; ``stacklevel`` blames the caller of the public name."""
     ox.require_selected(selected)
     if (contrast is None) == (planet is None):
         raise ValueError("give exactly one of contrast and planet")
@@ -365,13 +421,16 @@ def rates(
     _check_pupils(selected, per_band)
     nodes = quadrature.nodes_nm
     held = sources.unscaled_star.shape
-    if held != (*nodes.shape, 1) or sources.time_d.shape != (1,):
+    if held != (*nodes.shape, 1) or sources.times_d.shape != (1,):
         raise ValueError(
             f"sources hold star rows of shape {held} at times of shape "
-            f"{sources.time_d.shape}; rates reads one time on the nodes "
+            f"{sources.times_d.shape}; rates reads one time on the nodes "
             f"{nodes.shape}, so pass scene.sources(quadrature, resolution, "
             "time_d) for this quadrature and a single time"
         )
+    unverified = check_sources(sources, scene, quadrature)
+    if is_concrete(sources, scene, quadrature):
+        warn_unverified(unverified, what="sources", stacklevel=stacklevel)
     return _read(
         per_band=per_band,
         extended=extended,
@@ -405,7 +464,7 @@ def _read(
     count of an absent planet and leaves ``supported`` as the support test.
     """
     nodes = quadrature.nodes_nm
-    time_d = sources.time_d[0]
+    time_d = sources.times_d[0]
 
     def per_node(values):
         return jnp.broadcast_to(values, nodes.shape)
@@ -599,6 +658,7 @@ def _scene_rates_core(
 
 
 def planet_exposure_time(
+    sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
     selected: ox.SelectedInstrument,
@@ -607,7 +667,6 @@ def planet_exposure_time(
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
     *,
-    sources: Sources,
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
@@ -623,6 +682,7 @@ def planet_exposure_time(
     meaning of ``valid``.
 
     Args:
+        sources: As in :func:`rates`.
         curves: As in :func:`rates`.
         scene: As in :func:`rates`.
         selected: As in :func:`rates`.
@@ -630,7 +690,6 @@ def planet_exposure_time(
         east_arcsec: As in :func:`rates`.
         north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        sources: As in :func:`rates`.
         target_snr: Target S/N, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
@@ -641,7 +700,8 @@ def planet_exposure_time(
         ``valid`` False where the target cannot be reached or the read is not
         ``Rates.supported``.
     """
-    record = rates(
+    record = _rates(
+        sources,
         curves,
         scene,
         selected,
@@ -649,7 +709,8 @@ def planet_exposure_time(
         east_arcsec,
         north_arcsec,
         contrast=contrast,
-        sources=sources,
+        planet=None,
+        stacklevel=4,
     )
     return ox.exposure_time(
         record,
@@ -661,6 +722,7 @@ def planet_exposure_time(
 
 
 def planet_snr(
+    sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
     scene: Scene,
     selected: ox.SelectedInstrument,
@@ -669,7 +731,6 @@ def planet_snr(
     north_arcsec: ArrayLike,
     contrast: ArrayLike,
     *,
-    sources: Sources,
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
@@ -683,6 +744,7 @@ def planet_snr(
     arithmetic of its own.
 
     Args:
+        sources: As in :func:`rates`.
         curves: As in :func:`rates`.
         scene: As in :func:`rates`.
         selected: As in :func:`rates`.
@@ -690,7 +752,6 @@ def planet_snr(
         east_arcsec: As in :func:`rates`.
         north_arcsec: As in :func:`rates`.
         contrast: Planet-to-star flux ratio, a scalar or shape ``(W, Q)``.
-        sources: As in :func:`rates`.
         time_s: Live exposure time in seconds, a scalar or shape ``(W,)``.
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
@@ -700,7 +761,8 @@ def planet_snr(
         S/N per band, shape ``(W,)``, NaN where the read is not
         ``Rates.supported``.
     """
-    record = rates(
+    record = _rates(
+        sources,
         curves,
         scene,
         selected,
@@ -708,7 +770,8 @@ def planet_snr(
         east_arcsec,
         north_arcsec,
         contrast=contrast,
-        sources=sources,
+        planet=None,
+        stacklevel=4,
     )
     return ox.snr(
         record,

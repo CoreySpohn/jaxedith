@@ -226,6 +226,7 @@ class ScalarCase:
         scene, quadrature = self.scene(), self.quadrature()
         resolution = Resolution.build(quadrature, *scene.spectral_tables())
         return jaxedith.rates(
+            scene.sources(quadrature, resolution, 0.0),
             self.curves(),
             scene,
             self.instrument(),
@@ -233,7 +234,6 @@ class ScalarCase:
             self.separation_arcsec,
             0.0,
             contrast=self.contrast,
-            sources=scene.sources(quadrature, resolution, 0.0),
         )
 
     def electrons(self, *, companions=0.0):

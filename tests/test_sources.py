@@ -11,15 +11,19 @@ piece integrates exactly, so a wrong distribution of the source over the nodes
 shows, which a flat response would not.
 """
 
+import warnings
+
 import equinox as eqx
 import ineedvalidation as vv
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optixstuff as ox
 import pytest
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.epoch import Epoch
 from hwoutils.numerics import sum_roundoff
+from hwoutils.provenance import StampMismatchError, UnverifiedWarning
 from hwoutils.testing import ulps
 from numpy.polynomial.legendre import leggauss
 from optixstuff import (
@@ -34,7 +38,7 @@ from optixstuff.optical_elements import AbstractUniformElement
 from optixstuff.spectral import Band, Resolution
 from skyscapes.disk.base import AbstractDisk
 from skyscapes.physical_model import TimeSeriesPhysicalModel
-from skyscapes.scene import Planet, Scene, Star
+from skyscapes.scene import Planet, Scene, Star, check_sources
 from test_rates import (
     AREA,
     AREA_M2,
@@ -250,28 +254,111 @@ def test_scene_rates_integrate_a_line_rich_star_and_an_absorbing_planet():
 def test_rates_reads_the_node_rows_and_not_the_scene_star():
     """Fails if ``rates`` evaluates a spectrum itself instead of reading ``sources``.
 
-    The rows come from a scene whose star is scaled by 2 and the call is made
-    with the unscaled scene: star leakage and the star-relative exozodi follow
-    the rows, and so does the planet, which is the star row times the contrast
-    argument. Each doubles exactly. Basis: products of float64 scalars, rtol 1e-12.
+    The rows are the scene's own with the star's scale doubled, and the call is
+    made with the unscaled scene, whose digests the rows still carry: star
+    leakage and the star-relative exozodi follow the rows, and so does the
+    planet, which is the star row times the contrast argument. Each doubles
+    exactly. Basis: products of float64 scalars, rtol 1e-12.
     """
-    base, doubled = _scene(disk=True), _scene(_line_star(2.0), disk=True)
+    base = _scene(disk=True)
     instrument = _instrument()
     quadrature, resolution = _build(base, instrument)
     args = (_curves(), base, instrument, quadrature, 0.03, 0.04, 3e-10)
+    rows = base.sources(quadrature, resolution, 0.0)
 
     def read(rows):
-        return jaxedith.rates(
-            *args[:-1],
-            contrast=args[-1],
-            sources=rows.sources(quadrature, resolution, 0.0),
-        )
+        return jaxedith.rates(rows, *args[:-1], contrast=args[-1])
 
-    once, twice = read(base), read(doubled)
+    doubled = eqx.tree_at(lambda r: r.star_scale, rows, 2.0 * rows.star_scale)
+    once, twice = read(rows), read(doubled)
     for name, factor in (("star_leakage", 2.0), ("exozodi", 2.0), ("planet", 2.0)):
         np.testing.assert_allclose(
             getattr(twice, name), factor * getattr(once, name), rtol=1e-12
         )
+
+
+@vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+def test_rates_refuse_rows_of_another_scene_or_another_quadrature():
+    """Fails if rows built for another star, or another band rule, are read.
+
+    A quadrature with the node count of the first and a different band passes
+    the shape check, and a scene with a star of another scale passes it too;
+    both must raise ``hwoutils.provenance.StampMismatchError`` naming the fact.
+    The disk and the planets are read live and are not stamped, so a scene with
+    another disk reads. Exact: the refusals and the equality of the allowed read.
+    """
+    base = _scene(disk=True)
+    instrument = _instrument()
+    quadrature, resolution = _build(base, instrument)
+    rows = base.sources(quadrature, resolution, 0.0)
+    args = (_curves(), base, instrument, quadrature, 0.03, 0.04)
+    want = jaxedith.rates(rows, *args, contrast=3e-10)
+
+    shifted = Quadrature.build(
+        (Band(500.0, 555.0), Band(735.0, 790.0)), *[instrument], field_lod=0
+    )
+    assert shifted.nodes_nm.shape == quadrature.nodes_nm.shape
+    with pytest.raises(StampMismatchError, match=r"layout|quadrature"):
+        jaxedith.rates(
+            rows, _curves(), base, instrument, shifted, 0.03, 0.04, contrast=3e-10
+        )
+    swapped = _scene(_line_star(2.0), disk=True)
+    with pytest.raises(StampMismatchError, match=r"scene\.star"):
+        jaxedith.rates(rows, _curves(), swapped, *args[2:], contrast=3e-10)
+    for function, extra in (
+        (jaxedith.planet_snr, dict(time_s=10.0)),
+        (jaxedith.planet_exposure_time, dict(target_snr=5.0)),
+    ):
+        with pytest.raises(StampMismatchError, match=r"scene\.star"):
+            function(
+                rows,
+                _curves(),
+                swapped,
+                *args[2:],
+                3e-10,
+                frame_time_s=100.0,
+                post_processing=ox.PostProcessing(background_variance_factor=1.0),
+                **extra,
+            )
+    other_disk = _scene(disk=False)
+    got = jaxedith.rates(rows, args[0], other_disk, *args[2:], contrast=3e-10)
+    np.testing.assert_array_equal(got.star_leakage, want.star_leakage)
+
+
+@vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+def test_rows_built_under_jit_read_with_one_warning_and_strict_runs_refuse_them():
+    """Fails if unverified rows read silently, warn twice or ignore the strict filter.
+
+    Rows built inside ``jax.jit`` have no digest of the scene, so the read on
+    concrete inputs emits one ``UnverifiedWarning`` naming the scene labels and
+    returns the same rates as verified rows. ``check_sources`` itself never
+    warns. A strict filter turns the warning into an error; a traced read stays
+    silent. Exact: counts and equality.
+    """
+    base = _scene()
+    instrument = _instrument()
+    quadrature, resolution = _build(base, instrument)
+    verified = base.sources(quadrature, resolution, 0.0)
+    built = jax.jit(lambda s: s.sources(quadrature, resolution, 0.0))(base)
+    args = (_curves(), base, instrument, quadrature, 0.03, 0.04)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert check_sources(built, base, quadrature) == (
+            "scene.dynamics.frame",
+            "scene.star",
+        )
+        got = jaxedith.rates(verified, *args, contrast=3e-10)
+    with pytest.warns(UnverifiedWarning, match=r"scene\.star") as seen:
+        again = jaxedith.rates(built, *args, contrast=3e-10)
+    assert len(seen) == 1
+    # The warning blames the caller, never jaxedith's own frames.
+    assert not seen[0].filename.endswith("analytic.py")
+    np.testing.assert_array_equal(again.planet, got.planet)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnverifiedWarning)
+        with pytest.raises(UnverifiedWarning):
+            jaxedith.rates(built, *args, contrast=3e-10)
+        jax.jit(lambda r: jaxedith.rates(r, *args, contrast=3e-10).planet)(built)
 
 
 @vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
@@ -329,6 +416,7 @@ def test_scene_rates_equal_the_per_time_rates_and_run_under_jit_and_grad():
     )
     for t in range(3):
         want = jaxedith.rates(
+            scene.sources(quadrature, resolution, times[t]),
             _curves(),
             scene,
             instrument,
@@ -336,7 +424,6 @@ def test_scene_rates_equal_the_per_time_rates_and_run_under_jit_and_grad():
             east[0, t],
             north[0, t],
             contrast=sources.contrast[:, :, 0, t],
-            sources=scene.sources(quadrature, resolution, times[t]),
         )
         for name in ("planet", "star_leakage", "exozodi"):
             np.testing.assert_allclose(
@@ -397,6 +484,7 @@ def test_rates_refuse_sources_of_another_layout():
     for rows in (several, wrong):
         with pytest.raises(ValueError, match="sources hold star rows"):
             jaxedith.rates(
+                rows,
                 _curves(),
                 scene,
                 instrument,
@@ -404,5 +492,4 @@ def test_rates_refuse_sources_of_another_layout():
                 0.03,
                 0.04,
                 contrast=3e-10,
-                sources=rows,
             )

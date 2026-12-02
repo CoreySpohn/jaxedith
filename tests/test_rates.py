@@ -1,8 +1,10 @@
 """Analytic aperture rates: each term against the scalar formulas, and contracts."""
 
 import ast
+import dataclasses
 import inspect
 import pathlib
+import warnings
 
 import equinox as eqx
 import ineedvalidation as vv
@@ -14,6 +16,7 @@ import pytest
 from hwoutils.constants import Rsun2m, rad2arcsec
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.epoch import Epoch
+from hwoutils.provenance import UnverifiedWarning
 from hwoutils.testing import precision_pair, ulps
 from optixstuff import (
     ConstantThroughput,
@@ -179,6 +182,7 @@ def _read(curves=None, scene=None, instrument=None, quadrature=None, **kwargs):
     arguments = dict(east_arcsec=EAST, north_arcsec=NORTH, contrast=CONTRAST)
     arguments.update(kwargs)
     return jaxedith.rates(
+        _sources(scene, quadrature),
         _curves() if curves is None else curves,
         scene,
         _instrument() if instrument is None else instrument,
@@ -186,7 +190,6 @@ def _read(curves=None, scene=None, instrument=None, quadrature=None, **kwargs):
         arguments.pop("east_arcsec"),
         arguments.pop("north_arcsec"),
         contrast=arguments.pop("contrast"),
-        sources=_sources(scene, quadrature),
     )
 
 
@@ -387,6 +390,7 @@ def test_a_traced_field_mask_counts_as_lit():
     def read(valid):
         traced = eqx.tree_at(lambda s: s.field_sources.valid, scene, valid)
         return jaxedith.rates(
+            sources,
             _curves(),
             traced,
             _instrument(),
@@ -394,7 +398,6 @@ def test_a_traced_field_mask_counts_as_lit():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            sources=sources,
         ).planet
 
     with pytest.raises(NotImplementedError, match="field_sources"):
@@ -540,6 +543,7 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
     """
     bare = _scene(disk=False, zodi=False)
     rates = jaxedith.rates(
+        _sources(bare, _quadrature()),
         _curves(sky=None),
         bare,
         _instrument(),
@@ -547,7 +551,6 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
         EAST,
         NORTH,
         contrast=CONTRAST,
-        sources=_sources(bare, _quadrature()),
     )
     np.testing.assert_array_equal(rates.local_zodi, 0.0)
     np.testing.assert_array_equal(rates.exozodi, 0.0)
@@ -557,6 +560,7 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
     curves = (_curves(), _curves(sky=None))
     with pytest.raises(ValueError, match=r"band 1 \(760\.0 nm\).*no uniform_sky"):
         jaxedith.rates(
+            _sources(scene, quadrature),
             curves,
             scene,
             _instrument(),
@@ -564,7 +568,6 @@ def test_missing_sources_are_zero_and_the_sky_is_required_with_them():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            sources=_sources(scene, quadrature),
         )
 
 
@@ -625,6 +628,7 @@ def test_sky_profile_support_is_required_only_for_extended_sources(
 
     def read(east):
         return jaxedith.rates(
+            sources,
             curves,
             scene,
             instrument,
@@ -632,7 +636,6 @@ def test_sky_profile_support_is_required_only_for_extended_sources(
             east,
             0.0,
             contrast=CONTRAST,
-            sources=sources,
         )
 
     for evaluate in (read, eqx.filter_jit(read)):
@@ -721,6 +724,7 @@ def test_beyond_the_data_is_zero_and_unsupported_and_a_diameter_mismatch_raises(
 
     def on_axis(curves, east):
         return jaxedith.rates(
+            sources,
             curves,
             scene,
             instrument,
@@ -728,7 +732,6 @@ def test_beyond_the_data_is_zero_and_unsupported_and_a_diameter_mismatch_raises(
             east,
             0.0,
             contrast=CONTRAST,
-            sources=sources,
         )
 
     for extent, supported in ((0.7, True), (0.7 - 1e-8, False)):
@@ -778,6 +781,7 @@ def test_curve_and_aperture_support_at_float32_neighbors(boundary, limit):
 
     def read(east, record=curves):
         return jaxedith.rates(
+            sources,
             record,
             scene,
             instrument,
@@ -785,7 +789,6 @@ def test_curve_and_aperture_support_at_float32_neighbors(boundary, limit):
             east,
             0.0,
             contrast=CONTRAST,
-            sources=sources,
         )
 
     whole_curves = _curves()
@@ -845,6 +848,7 @@ def test_support_near_a_rounded_last_sample_is_the_same_in_both_lanes(last):
 
     def read(record, east):
         return jaxedith.rates(
+            sources,
             record,
             scene,
             instrument,
@@ -852,7 +856,6 @@ def test_support_near_a_rounded_last_sample_is_the_same_in_both_lanes(last):
             east,
             0.0,
             contrast=CONTRAST,
-            sources=sources,
         ).supported
 
     for evaluate in (read, eqx.filter_jit(read)):
@@ -900,6 +903,7 @@ def test_transformations_are_finite_inside_the_data():
 
     def planet(east, north, contrast):
         rates = jaxedith.rates(
+            sources,
             curves,
             scene,
             instrument,
@@ -907,7 +911,6 @@ def test_transformations_are_finite_inside_the_data():
             east,
             north,
             contrast=contrast,
-            sources=sources,
         )
         return rates.planet[0, 0] + rates.exozodi[0, 0]
 
@@ -939,6 +942,7 @@ def test_a_large_batch_of_positions_compiles_once():
     def planets(east, north):
         traces.append(1)
         return jaxedith.rates(
+            sources,
             curves,
             scene,
             instrument,
@@ -946,7 +950,6 @@ def test_a_large_batch_of_positions_compiles_once():
             east,
             north,
             contrast=CONTRAST,
-            sources=sources,
         ).planet
 
     key = jax.random.PRNGKey(0)
@@ -1016,8 +1019,16 @@ def planet_exposure_inputs():
     """The two-band observation shared by the one-planet exposure tests."""
     quadrature = _quadrature((BAND, Band(600.0, 700.0)))
     scene = _scene()
-    common = (_curves(), scene, _instrument(), quadrature, EAST, NORTH)
-    keywords = dict(sources=_sources(scene, quadrature))
+    common = (
+        _sources(scene, quadrature),
+        _curves(),
+        scene,
+        _instrument(),
+        quadrature,
+        EAST,
+        NORTH,
+    )
+    keywords = {}
     return common, keywords, jnp.array([5.0, 7.0]), jnp.array([100.0, 60.0])
 
 
@@ -1051,6 +1062,18 @@ def test_planet_exposure_precision(planet_exposure_inputs, quantity, bound):
     )
 
     def read(common, keywords, exposure, contrast):
+        # Narrowing the pair rounds the scene and the quadrature the rows were built
+        # from, so their stamps no longer name what the rows hold: read unstamped.
+        sources, *rest = common
+        sources = dataclasses.replace(
+            sources, built_at=(), scene_digests=jnp.zeros_like(sources.scene_digests)
+        )
+        common = (sources, *rest)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UnverifiedWarning)
+            return _read_one(common, keywords, exposure, contrast)
+
+    def _read_one(common, keywords, exposure, contrast):
         if quantity == "time_s":
             value = jaxedith.planet_exposure_time(
                 *common, contrast, **keywords, **exposure
@@ -1083,7 +1106,7 @@ def test_scene_entry_points_equal_the_two_step_calls(planet_exposure_inputs):
     per-band times.
     """
     common, keywords, target_snr, frame = planet_exposure_inputs
-    instrument = common[2]
+    instrument = common[3]
     rates = jaxedith.rates(*common, contrast=1e-6, **keywords)
     for post_processing in (
         ox.PostProcessing(background_variance_factor=1.0),
@@ -1195,6 +1218,7 @@ def test_scene_rates_equals_the_loop_over_rates_and_compiles_once():
         for t in range(3):
             at_time = scene.sources(quadrature, resolution, times[t])
             want = jaxedith.rates(
+                at_time,
                 curves,
                 scene,
                 instrument,
@@ -1202,7 +1226,6 @@ def test_scene_rates_equals_the_loop_over_rates_and_compiles_once():
                 east[k, t],
                 north[k, t],
                 contrast=sources.contrast[:, :, k, t],
-                sources=at_time,
             )
             for name in ("planet", "star_leakage", "local_zodi", "exozodi"):
                 for record, expected in ((got, want), (got.variance, want.variance)):
@@ -1411,13 +1434,13 @@ def test_rates_requires_one_planet_input(kwargs):
     for read in (jaxedith.rates, eqx.filter_jit(jaxedith.rates)):
         with pytest.raises(ValueError, match=r"contrast.*planet|planet.*contrast"):
             read(
+                _sources(scene, quadrature),
                 _curves(),
                 scene,
                 _instrument(),
                 quadrature,
                 EAST,
                 NORTH,
-                sources=_sources(scene, quadrature),
                 **kwargs,
             )
 
@@ -1454,18 +1477,18 @@ def test_each_planet_input_alone_and_the_selected_keyword(by):
     scene, quadrature = _scene(), _quadrature()
     sources = _sources(scene, quadrature)
     given = {"contrast": CONTRAST} if by == "contrast" else {"planet": 3.0}
-    common = dict(sources=sources, **given)
     first = jaxedith.rates(
-        _curves(), scene, _instrument(), quadrature, EAST, NORTH, **common
+        sources, _curves(), scene, _instrument(), quadrature, EAST, NORTH, **given
     )
     second = jaxedith.rates(
+        sources,
         _curves(),
         scene,
         selected=_instrument(),
         quadrature=quadrature,
         east_arcsec=EAST,
         north_arcsec=NORTH,
-        **common,
+        **given,
     )
     np.testing.assert_array_equal(first.planet, second.planet)
     np.testing.assert_array_equal(first.n_pix, second.n_pix)
@@ -1619,16 +1642,14 @@ def test_exposure_time_uses_the_selected_configurations_own_detector(name):
     scene, quadrature = _scene(), _quadrature()
     sources = _sources(scene, quadrature)
     frame, target = 60.0, 7.0
-    args = (_curves(), scene, selected, quadrature, EAST, NORTH, CONTRAST)
-    keywords = dict(sources=sources)
+    args = (sources, _curves(), scene, selected, quadrature, EAST, NORTH, CONTRAST)
     result = jaxedith.planet_exposure_time(
         *args,
-        **keywords,
         target_snr=target,
         frame_time_s=frame,
         post_processing=ox.PostProcessing(background_variance_factor=1.0),
     )
-    record = jaxedith.rates(*args[:-1], contrast=CONTRAST, **keywords)
+    record = jaxedith.rates(*args[:-1], contrast=CONTRAST)
     ideal = ox.IdealDetector(pixel_scale_arcsec=0.01, shape=(8, 8)).electrons(record)
     signal = float(ideal.planet[0])
     variance = float(ideal.variance.total()[0])
@@ -1642,7 +1663,6 @@ def test_exposure_time_uses_the_selected_configurations_own_detector(name):
     np.testing.assert_allclose(result.time_s[0], expected, rtol=float(ulps(64, 1.0)))
     snr = jaxedith.planet_snr(
         *args,
-        **keywords,
         time_s=result.time_s[0],
         frame_time_s=frame,
         post_processing=ox.PostProcessing(background_variance_factor=1.0),
@@ -1671,6 +1691,7 @@ def test_the_wrong_view_refusal_is_the_optixstuff_one():
     unwrapped = inspect.unwrap(jaxedith.rates)
     with pytest.raises(TypeError) as local:
         unwrapped(
+            _sources(scene, quadrature),
             _curves(),
             scene,
             bare,
@@ -1678,7 +1699,6 @@ def test_the_wrong_view_refusal_is_the_optixstuff_one():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            sources=_sources(scene, quadrature),
         )
     with pytest.raises(TypeError) as shared:
         ox.require_selected(bare)
@@ -1701,6 +1721,7 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
     )
     for call in (
         lambda: rates(
+            sources,
             _curves(),
             scene,
             bare,
@@ -1708,7 +1729,6 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            sources=sources,
         ),
         lambda: scene_rates(
             _curves(),
@@ -1728,6 +1748,7 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
         traces.append(1)
         selected = _instrument(area=area)
         return jaxedith.rates(
+            sources,
             _curves(),
             scene,
             selected,
@@ -1735,7 +1756,6 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             EAST,
             NORTH,
             contrast=CONTRAST,
-            sources=sources,
         ).planet
 
     batched = jax.vmap(read)(AREA_M2 * jnp.ones(3))
@@ -1918,7 +1938,7 @@ def test_the_read_time_comes_from_sources_and_a_pair_cannot_disagree():
     times = jnp.array([0.0, 40.0])
     both = scene.sources(quadrature, resolution, times)
     one = scene.sources(quadrature, resolution, times[1])
-    np.testing.assert_array_equal(one.time_d, times[1:])
+    np.testing.assert_array_equal(one.times_d, times[1:])
     east, north = scene.positions(times)
     args = (_curves(), scene, _instrument(), quadrature, east[0, 1], north[0, 1])
     required = dict(
@@ -1937,10 +1957,18 @@ def test_the_read_time_comes_from_sources_and_a_pair_cannot_disagree():
     ):
         given = {name: required[name] for name in names}
         with pytest.raises(TypeError, match="time_d"):
-            function(*args, contrast=CONTRAST, sources=one, time_d=times[1], **given)
+            function(one, *args, contrast=CONTRAST, time_d=times[1], **given)
     with pytest.raises(ValueError, match=r"times of shape \(2,\)"):
-        jaxedith.rates(*args, contrast=CONTRAST, sources=both)
-    got = jaxedith.rates(*args, contrast=CONTRAST, sources=one)
+        jaxedith.rates(
+            both,
+            *args,
+            contrast=CONTRAST,
+        )
+    got = jaxedith.rates(
+        one,
+        *args,
+        contrast=CONTRAST,
+    )
     every = jaxedith.scene_rates(
         _curves(), scene, _instrument(), quadrature, times, resolution=resolution
     )

@@ -68,7 +68,7 @@ Alternatively, `contrast=` states a planet-to-star hypothesis relative to
 `sources.star` at the read time; exactly one of the two keywords is required.
 
 The read time is not an argument: `Sources` records the times it was read at in
-`sources.time_d` (days from the scene epoch), and `rates` reads the one time it
+`sources.times_d` (days from the scene epoch), and `rates` reads the one time it
 holds from there, so the disk and the sky are read at the time the record holds.
 Positions and `planet=` still come from the caller and are not checked against
 that time: read them at the same one (`scene.positions(time_d)`). A record
@@ -79,6 +79,7 @@ resolution, time_d)` for a scalar `time_d`; `scene_rates` reads every time itsel
 ```python notest
 sources = scene.sources(quadrature, resolution, time_d)
 by_flux = jaxedith.rates(
+    sources,
     curves,
     scene,
     selected,
@@ -86,9 +87,9 @@ by_flux = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     planet=sources.planets[:, :, 0, 0],
-    sources=sources,
 )
 by_contrast = jaxedith.rates(
+    sources,
     curves,
     scene,
     selected,
@@ -96,15 +97,25 @@ by_contrast = jaxedith.rates(
     east_arcsec,
     north_arcsec,
     contrast=1e-10,
-    sources=sources,
 )
 ```
+
+`sources` is the first argument because it is a product, read beside the live `scene`
+and `quadrature` it was built from. `rates` checks the pair with
+`skyscapes.scene.check_sources`: a scene with another star, frame or local zodi, or a
+quadrature with another layout or node values (even with the same node count), raises
+`hwoutils.provenance.StampMismatchError`. The disk, the planets and the field sources are
+read live and are not compared. A record whose facts cannot be verified (built under
+`jax.jit`, or stored before the stamps existed) is read with one
+`hwoutils.provenance.UnverifiedWarning`; under a trace the read is silent, so call
+`check_sources` on the host first. For a strict run use
+`warnings.simplefilter("error", hwoutils.provenance.UnverifiedWarning)`.
 
 ## One-call entry points for one planet
 
 `jaxedith.planet_exposure_time(..., target_snr=, frame_time_s=, post_processing=)` and
 `jaxedith.planet_snr(..., time_s=, frame_time_s=, post_processing=)` take the arguments
-of `rates` (including `sources`, with a positional `contrast` hypothesis) and compose it with `optixstuff.exposure_time` and `optixstuff.snr`
+of `rates` (`sources` first, with a positional `contrast` hypothesis) and compose it with `optixstuff.exposure_time` and `optixstuff.snr`
 on `selected.detector`. The frame time is explicit; use
 `photon_counting_frame_time` for the photon-counting cadence.
 
