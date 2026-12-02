@@ -1,7 +1,6 @@
 """Analytic aperture rates: each term against the scalar formulas, and contracts."""
 
 import ast
-import dataclasses
 import inspect
 import pathlib
 import warnings
@@ -1060,18 +1059,15 @@ def test_planet_exposure_precision(planet_exposure_inputs, quantity, bound):
         frame_time_s=frame,
         post_processing=ox.PostProcessing(background_variance_factor=1.0),
     )
+    owners = common[1:]
 
-    def read(common, keywords, exposure, contrast):
-        # Narrowing the pair rounds the scene and the quadrature the rows were built
-        # from, so their stamps no longer name what the rows hold: read unstamped.
-        sources, *rest = common
-        sources = dataclasses.replace(
-            sources, built_at=(), scene_digests=jnp.zeros_like(sources.scene_digests)
-        )
-        common = (sources, *rest)
+    def read(owners, keywords, exposure, contrast):
+        # The record is rebuilt in each lane from that lane's scene and rule, so
+        # its stamps name exactly what it holds and the read is fully verified.
+        sources = _sources(owners[1], owners[3])
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UnverifiedWarning)
-            return _read_one(common, keywords, exposure, contrast)
+            warnings.simplefilter("error", UnverifiedWarning)
+            return _read_one((sources, *owners), keywords, exposure, contrast)
 
     def _read_one(common, keywords, exposure, contrast):
         if quantity == "time_s":
@@ -1094,7 +1090,7 @@ def test_planet_exposure_precision(planet_exposure_inputs, quantity, bound):
         return value
 
     for contrast in (1e-6, CONTRAST):
-        args64 = (common, keywords, exposure, jnp.asarray(contrast))
+        args64 = (owners, keywords, exposure, jnp.asarray(contrast))
         precision_pair(read, args64, bound=bound, scale=0.0)
 
 

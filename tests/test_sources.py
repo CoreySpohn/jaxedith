@@ -17,11 +17,13 @@ import equinox as eqx
 import ineedvalidation as vv
 import jax
 import jax.numpy as jnp
+import jaxtyping
 import numpy as np
 import optixstuff as ox
 import pytest
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.epoch import Epoch
+from hwoutils.leaves import canonical
 from hwoutils.numerics import sum_roundoff
 from hwoutils.provenance import StampMismatchError, UnverifiedWarning
 from hwoutils.testing import ulps
@@ -37,8 +39,8 @@ from optixstuff import (
 from optixstuff.optical_elements import AbstractUniformElement
 from optixstuff.spectral import Band, Resolution
 from skyscapes.disk.base import AbstractDisk
-from skyscapes.physical_model import TimeSeriesPhysicalModel
-from skyscapes.scene import Planet, Scene, Star, check_sources
+from skyscapes.physical_model import LambertianPhysicalModel, TimeSeriesPhysicalModel
+from skyscapes.scene import FlatStar, Planet, Scene, Star, check_sources
 from test_rates import (
     AREA,
     AREA_M2,
@@ -53,6 +55,9 @@ from test_rates import (
 import jaxedith
 
 BANDS = (Band(500.0, 555.0), Band(735.0, 785.0))
+# The caller is this file; under the suite's typechecking import hook the public
+# function is wrapped, and the wrapper is the frame that calls it.
+_CALLER_FILES = (__file__, jaxtyping._decorator.__file__)
 KNOTS_NM = np.arange(400.0, 900.0001, 0.1)
 PLANET_NM = np.arange(300.0, 900.0001, 1.0)
 DISK_RATIO = 4e-9
@@ -254,22 +259,24 @@ def test_scene_rates_integrate_a_line_rich_star_and_an_absorbing_planet():
 def test_rates_reads_the_node_rows_and_not_the_scene_star():
     """Fails if ``rates`` evaluates a spectrum itself instead of reading ``sources``.
 
-    The rows are the scene's own with the star's scale doubled, and the call is
-    made with the unscaled scene, whose digests the rows still carry: star
-    leakage and the star-relative exozodi follow the rows, and so does the
-    planet, which is the star row times the contrast argument. Each doubles
-    exactly. Basis: products of float64 scalars, rtol 1e-12.
+    The rows come from a scene whose star is scaled by 2 and carry the digests
+    of the unscaled scene, so the pair verifies; the call is made with the
+    unscaled scene. Star leakage and the star-relative exozodi follow the rows,
+    and so does the planet, which is the star row times the contrast argument.
+    Each doubles exactly. Basis: products of float64 scalars, rtol 1e-12.
     """
-    base = _scene(disk=True)
+    base, scaled = _scene(disk=True), _scene(_line_star(2.0), disk=True)
     instrument = _instrument()
     quadrature, resolution = _build(base, instrument)
     args = (_curves(), base, instrument, quadrature, 0.03, 0.04, 3e-10)
     rows = base.sources(quadrature, resolution, 0.0)
+    own = scaled.sources(quadrature, resolution, 0.0)
+    doubled = eqx.tree_at(lambda r: r.scene_digests, own, rows.scene_digests)
+    assert check_sources(doubled, base, quadrature) == ()
 
     def read(rows):
         return jaxedith.rates(rows, *args[:-1], contrast=args[-1])
 
-    doubled = eqx.tree_at(lambda r: r.star_scale, rows, 2.0 * rows.star_scale)
     once, twice = read(rows), read(doubled)
     for name, factor in (("star_leakage", 2.0), ("exozodi", 2.0), ("planet", 2.0)):
         np.testing.assert_allclose(
@@ -352,7 +359,7 @@ def test_rows_built_under_jit_read_with_one_warning_and_strict_runs_refuse_them(
         again = jaxedith.rates(built, *args, contrast=3e-10)
     assert len(seen) == 1
     # The warning blames the caller, never jaxedith's own frames.
-    assert not seen[0].filename.endswith("analytic.py")
+    assert seen[0].filename in _CALLER_FILES
     np.testing.assert_array_equal(again.planet, got.planet)
     with warnings.catch_warnings():
         warnings.simplefilter("error", UnverifiedWarning)
@@ -493,3 +500,95 @@ def test_rates_refuse_sources_of_another_layout():
                 0.04,
                 contrast=3e-10,
             )
+
+
+@vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+def test_every_public_read_blames_its_caller_for_an_unverified_warning():
+    """Fails if a refactor adds a frame between a public read and its warning.
+
+    Exact: the warning of ``rates``, ``planet_snr`` and ``planet_exposure_time``
+    points at this file, the caller (or the typechecking wrapper that calls the
+    function under the suite's import hook), and never at jaxedith.
+    """
+    base = _scene()
+    instrument = _instrument()
+    quadrature, resolution = _build(base, instrument)
+    built = jax.jit(lambda s: s.sources(quadrature, resolution, 0.0))(base)
+    args = (_curves(), base, instrument, quadrature, 0.03, 0.04)
+    more = dict(
+        frame_time_s=100.0,
+        post_processing=ox.PostProcessing(background_variance_factor=1.0),
+    )
+    calls = (
+        lambda: jaxedith.rates(built, *args, contrast=3e-10),
+        lambda: jaxedith.planet_snr(built, *args, 3e-10, time_s=10.0, **more),
+        lambda: jaxedith.planet_exposure_time(
+            built, *args, 3e-10, target_snr=5.0, **more
+        ),
+    )
+    for call in calls:
+        with pytest.warns(UnverifiedWarning) as seen:
+            call()
+        assert len(seen) == 1 and seen[0].filename in _CALLER_FILES
+
+
+def _untabulated_scene():
+    """A scene with no tabulated source, which a hand-made rule can serve."""
+    return Scene.from_classical(
+        FlatStar(flux_phot_per_nm_m2=3000.0),
+        (Planet(jnp.ones(1), LambertianPhysicalModel(jnp.array([0.3]))),),
+        star_mass_Msun=1.0,
+        planet_mass_Msun=0.0,
+        dist_pc=DIST_PC,
+        epoch=Epoch(2451545.0),
+        ra_deg=100.0,
+        dec_deg=-20.0,
+        a_AU=jnp.array([1.0]),
+        e=0.0,
+        W_rad=0.0,
+        i_rad=0.5,
+        w_rad=0.0,
+        M0_rad=0.3,
+    )
+
+
+@vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+def test_a_hand_made_monochromatic_rule_reads_without_a_warning():
+    """Fails if a rule with no pieces makes every read warn.
+
+    A hand-made rule has no layout, a known absence, so its record verifies in
+    full: under the strict filter ``rates`` on ``Quadrature.monochromatic(550)``
+    sources reads and returns finite rates.
+    """
+    base = _untabulated_scene()
+    instrument = _instrument()
+    rule = Quadrature.monochromatic(550.0)
+    sources = base.sources(rule, Resolution(), 0.0)
+    assert check_sources(sources, base, rule) == ()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = jaxedith.rates(
+            sources, _curves(), base, instrument, rule, 0.03, 0.04, contrast=3e-10
+        )
+    assert np.isfinite(np.asarray(got.planet)).all()
+
+
+@vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+def test_rates_refuse_a_record_narrowed_after_the_build_and_say_to_rebuild(precision):
+    """Fails if a float32 scene is read beside a float64 record, or the refusal
+    does not say to rebuild.
+
+    Stamps are bitwise digests of what the record was built from, so narrowing an
+    owner after the build is refused; the message names the remedy.
+    """
+    if np.dtype(precision) != np.float64:
+        pytest.skip("narrowing needs a float64 record to start from")
+    base = _untabulated_scene()
+    instrument = _instrument()
+    rule = Quadrature.monochromatic(550.0)
+    sources = base.sources(rule, Resolution(), 0.0)
+    narrowed = canonical(base, precision="float32")
+    with pytest.raises(StampMismatchError, match=r"rebuild the record"):
+        jaxedith.rates(
+            sources, _curves(), narrowed, instrument, rule, 0.03, 0.04, contrast=3e-10
+        )
