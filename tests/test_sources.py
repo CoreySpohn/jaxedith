@@ -574,6 +574,7 @@ def test_a_hand_made_monochromatic_rule_reads_without_a_warning():
 
 
 @vv.case("aperture-photon-budget", "code-verification", basis="exact-algebra")
+@pytest.mark.float64_only(reason="narrowing needs a float64 record to start from")
 def test_rates_refuse_a_record_narrowed_after_the_build_and_say_to_rebuild(precision):
     """Fails if a float32 scene is read beside a float64 record, or the refusal
     does not say to rebuild.
@@ -581,8 +582,6 @@ def test_rates_refuse_a_record_narrowed_after_the_build_and_say_to_rebuild(preci
     Stamps are bitwise digests of what the record was built from, so narrowing an
     owner after the build is refused; the message names the remedy.
     """
-    if np.dtype(precision) != np.float64:
-        pytest.skip("narrowing needs a float64 record to start from")
     base = _untabulated_scene()
     instrument = _instrument()
     rule = Quadrature.monochromatic(550.0)
