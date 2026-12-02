@@ -13,6 +13,8 @@ light of field point sources or field galaxies, so a scene that carries any
 (a ``valid`` slot) is refused rather than read with that light dropped.
 """
 
+import os
+import sys
 from typing import NamedTuple
 
 import equinox as eqx
@@ -32,6 +34,21 @@ from skyscapes.scene import Sources, check_sources
 
 # A photon-counting EMCCD is run at 1 / 6.73 electrons per pixel per frame.
 _OCCUPANCY_DIVISOR = 6.73
+
+
+def _skip_frames():
+    """Directories whose frames never take the blame for an unverified read.
+
+    This package, plus jaxtyping when it is loaded: under its import hook the
+    public functions are wrapped, and the wrapper frame sits between the caller
+    and the function. jaxtyping is a test-time tool, so it is looked up in
+    ``sys.modules`` rather than imported.
+    """
+    frames = [os.path.join(os.path.dirname(__file__), "")]
+    hook = sys.modules.get("jaxtyping")
+    if hook is not None and getattr(hook, "__file__", None):
+        frames.append(os.path.join(os.path.dirname(hook.__file__), ""))
+    return tuple(frames)
 
 
 def _refuse_field_light(scene):
@@ -400,7 +417,6 @@ def rates(
         north_arcsec,
         contrast=contrast,
         planet=planet,
-        stacklevel=4,
     )
 
 
@@ -415,9 +431,8 @@ def _rates(
     *,
     contrast,
     planet,
-    stacklevel,
 ):
-    """Body of :func:`rates`; ``stacklevel`` blames the caller of the public name."""
+    """Body of :func:`rates`; the warning skips this package."""
     ox.require_selected(selected)
     if (contrast is None) == (planet is None):
         raise ValueError("give exactly one of contrast and planet")
@@ -434,7 +449,7 @@ def _rates(
         )
     unverified = check_sources(sources, scene, quadrature)
     if is_concrete(sources, scene, quadrature):
-        warn_unverified(unverified, what="sources", stacklevel=stacklevel)
+        warn_unverified(unverified, what="sources", skip_file_prefixes=_skip_frames())
     return _read(
         per_band=per_band,
         extended=extended,
@@ -714,7 +729,6 @@ def planet_exposure_time(
         north_arcsec,
         contrast=contrast,
         planet=None,
-        stacklevel=4,
     )
     return ox.exposure_time(
         record,
@@ -775,7 +789,6 @@ def planet_snr(
         north_arcsec,
         contrast=contrast,
         planet=None,
-        stacklevel=4,
     )
     return ox.snr(
         record,

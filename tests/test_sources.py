@@ -17,7 +17,6 @@ import equinox as eqx
 import ineedvalidation as vv
 import jax
 import jax.numpy as jnp
-import jaxtyping
 import numpy as np
 import optixstuff as ox
 import pytest
@@ -55,9 +54,6 @@ from test_rates import (
 import jaxedith
 
 BANDS = (Band(500.0, 555.0), Band(735.0, 785.0))
-# The caller is this file; under the suite's typechecking import hook the public
-# function is wrapped, and the wrapper is the frame that calls it.
-_CALLER_FILES = (__file__, jaxtyping._decorator.__file__)
 KNOTS_NM = np.arange(400.0, 900.0001, 0.1)
 PLANET_NM = np.arange(300.0, 900.0001, 1.0)
 DISK_RATIO = 4e-9
@@ -359,7 +355,7 @@ def test_rows_built_under_jit_read_with_one_warning_and_strict_runs_refuse_them(
         again = jaxedith.rates(built, *args, contrast=3e-10)
     assert len(seen) == 1
     # The warning blames the caller, never jaxedith's own frames.
-    assert seen[0].filename in _CALLER_FILES
+    assert seen[0].filename == __file__
     np.testing.assert_array_equal(again.planet, got.planet)
     with warnings.catch_warnings():
         warnings.simplefilter("error", UnverifiedWarning)
@@ -507,8 +503,8 @@ def test_every_public_read_blames_its_caller_for_an_unverified_warning():
     """Fails if a refactor adds a frame between a public read and its warning.
 
     Exact: the warning of ``rates``, ``planet_snr`` and ``planet_exposure_time``
-    points at this file, the caller (or the typechecking wrapper that calls the
-    function under the suite's import hook), and never at jaxedith.
+    points at this file, the caller, even under the suite's typechecking import
+    hook, and never at jaxedith or at the hook's wrapper.
     """
     base = _scene()
     instrument = _instrument()
@@ -529,7 +525,7 @@ def test_every_public_read_blames_its_caller_for_an_unverified_warning():
     for call in calls:
         with pytest.warns(UnverifiedWarning) as seen:
             call()
-        assert len(seen) == 1 and seen[0].filename in _CALLER_FILES
+        assert len(seen) == 1 and seen[0].filename == __file__
 
 
 def _untabulated_scene():
