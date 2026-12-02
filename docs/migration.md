@@ -72,8 +72,11 @@ field = rates.field_sources  # zero in the analytic rates
 `skyscapes.Sources` now holds the times it was read at, `Sources.time_d`, days from the
 scene epoch. `rates`, `planet_snr` and `planet_exposure_time` no longer take `time_d`:
 they read the one time of `sources`. The argument only restated the time the
-record was built at, and a record from another time gave a wrong planet read without an
-error. `scene_rates` still takes `time_d` (shape `(T,)`), because it reads the sources
+record was built at, and a time that disagreed with the record gave a wrong disk read
+without an error; the disk and the sky are now read at the time the record holds.
+Positions (`east_arcsec`, `north_arcsec`) and `planet=` still come from the caller and
+are not checked against that time, so read them at the same one (`scene.positions(time_d)`).
+`scene_rates` still takes `time_d` (shape `(T,)`), because it reads the sources
 itself. A `sources` that holds more than one time is refused.
 
 ```python notest
