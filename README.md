@@ -182,8 +182,6 @@ Scalar pyEDITH, EXOSIMS and AYO comparison implementations live in
 and convention checks, and are excluded from the wheel and source distribution.
 See [comparison references](docs/explanation/variants.md) for their scope.
 
-Upgrading from jaxedith 4.x: see the [migration guide](docs/migration.md).
-
 ## Installation
 
 ```bash
