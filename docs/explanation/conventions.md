@@ -60,12 +60,23 @@ read at the one time the planet is 6.2 $\lambda/D$ from its star. The fields are
 nanometre, so we multiply by the 50 nm band.
 
 ```{code-cell} ipython3
+:tags: [remove-cell]
+import matplotlib
+
+matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
+```
+
+```{code-cell} ipython3
+import eyepiece as ep
+import hwostyle
 import jax
+import matplotlib.pyplot as plt
 from example_system import build
 
 import jaxedith
 
 jax.config.update("jax_enable_x64", True)
+hwostyle.use("light")
 
 system = build()
 width_nm = float(system.quadrature.weights()[0, 0])
@@ -85,6 +96,24 @@ print(f"{'n_pix':13s} {float(rates.n_pix[0]):.3f} pixels")
 print(f"{'field_sources':13s} {float(rates.field_sources):.1f}")
 print(f"{'variance':13s} equals the mean: "
       f"{float(rates.variance.planet[0, 0]) == float(rates.planet[0, 0])}")
+```
+
+Let's draw the five terms.
+
+```{code-cell} ipython3
+terms = ["planet", "star_leakage", "local_zodi", "exozodi", "thermal"]
+names = [t.replace("_", " ") for t in terms]
+styles = ep.style.SourceStyles(
+    ["planet", "star leakage", "local zodi", "exozodi", "detector", "residual", "thermal"]
+)
+fig, ax = plt.subplots(figsize=(5.0, 2.4), layout="constrained")
+ax.barh(
+    names[::-1],
+    [float(getattr(rates, t)[0, 0]) * width_nm for t in terms[::-1]],
+    color=[styles[n]["color"] for n in names[::-1]],
+)
+ax.set_xlabel("rate in the aperture (photons/s)")
+plt.show()
 ```
 
 The exozodi is the largest and the planet is not the smallest. The variance record is

@@ -17,8 +17,20 @@ page builds the two assumptions up from small cases, so that each of its three n
 reason, and then tabulates the values the community codes use.
 
 ```{code-cell} ipython3
+:tags: [remove-cell]
+import matplotlib
+
+matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
+```
+
+```{code-cell} ipython3
+import eyepiece as ep
+import hwostyle
+import matplotlib.pyplot as plt
 import numpy as np
 import optixstuff as ox
+
+hwostyle.use("light")
 ```
 
 ## Subtracting an image doubles the noise of the background
@@ -40,6 +52,21 @@ print(f"variance of the science    {science.var():.1f}")
 print(f"variance of the difference {difference.var():.1f}")
 print(f"planet shot noise {planet:.0f} + backgrounds counted twice {2 * background:.0f} = {planet + 2 * background:.0f}")
 ```
+
+Let's look at the three distributions.
+
+```{code-cell} ipython3
+bins = np.arange(-60, 190, 4)
+fig, ax = plt.subplots(figsize=(5.0, 2.6), layout="constrained")
+for name, values in (("science", science), ("reference", reference), ("difference", difference)):
+    ax.hist(values, bins=bins, histtype="step", density=True, label=name)
+ax.set_xlabel("counts in one frame (electrons)")
+ax.set_ylabel("probability density")
+ax.legend()
+plt.show()
+```
+
+The difference sits at the planet's 10 electrons and is wider than either frame.
 
 The planet's variance appears once in the difference and the background's appears twice.
 That is the whole meaning of the *background variance factor* $m$: it multiplies the
@@ -64,6 +91,23 @@ between 0 and 1. AYO and pyEDITH write the speckle fraction as $1/\mathrm{ppf}$,
 of a post-processing factor. The squared residuals do not average down with time, so their
 sum sets the ceiling on the signal-to-noise ratio, which the
 [exposure-time tutorial](../tutorials/exposure_time.md) draws.
+
+The two growth laws are easy to picture. Measure time in units of $b/(f_s\,l)^2$, where $b$ is
+the rate of the variance that grows with time. The noise then grows as $\sqrt{x}$ and the
+residual as $x$, and the residual overtakes the noise at $x = 1$.
+
+```{code-cell} ipython3
+x = np.logspace(-2, 2, 100)
+fig, ax = plt.subplots(figsize=(4.4, 2.6), layout="constrained")
+ax.plot(x, np.sqrt(x), label=r"noise, $\sqrt{b\,t}$")
+ax.plot(x, x, label=r"residual, $f_s\,l\,t$")
+ax.set_xscale("log")
+ax.set_yscale("log")
+ax.set_xlabel(r"time in units of $b/(f_s\,l)^2$")
+ax.set_ylabel(r"electrons, in units of $b/(f_s\,l)$")
+ax.legend()
+plt.show()
+```
 
 ## The three numbers, by convention
 

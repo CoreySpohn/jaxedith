@@ -51,8 +51,12 @@ $T$. The rates record keeps $W$ and $Q$ for one planet, and gains planet and tim
 when `scene_rates` maps it over them.
 
 ```{code-cell} ipython3
+import eyepiece as ep
+import hwostyle
 import jax
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
+import numpy as np
 import optixstuff as ox
 from example_system import build
 from optixstuff.spectral import Resolution
@@ -60,6 +64,7 @@ from optixstuff.spectral import Resolution
 import jaxedith
 
 jax.config.update("jax_enable_x64", True)
+hwostyle.use("light")
 
 system = build()
 sources = system.sources
@@ -107,6 +112,27 @@ record = jaxedith.scene_rates(
 )
 print(f"record.planet  (W, Q, K, T): {record.planet.shape}")
 print(f"record.n_pix   (W, K, T):    {record.n_pix.shape}")
+```
+
+Each field of the record is a curve over the time axis. Let's draw the four terms at the three times.
+
+```{code-cell} ipython3
+width_nm = float(system.quadrature.weights()[0, 0])
+styles = ep.style.SourceStyles(["planet", "star leakage", "local zodi", "exozodi"])
+fig, ax = plt.subplots(figsize=(4.6, 2.8), layout="constrained")
+for name, key in (
+    ("planet", "planet"),
+    ("star leakage", "star_leakage"),
+    ("local zodi", "local_zodi"),
+    ("exozodi", "exozodi"),
+):
+    values = np.asarray(getattr(record, key))[0, 0, 0, :] * width_nm
+    style = styles[name]
+    ax.plot(np.asarray(time_d), values, color=style["color"], marker=style["marker"], ms=4, label=name)
+ax.set_xlabel("time (days from the scene epoch)")
+ax.set_ylabel("rate in the aperture (photons/s)")
+ax.legend(fontsize="small")
+plt.show()
 ```
 
 This is the layout of `coronagraphoto.scene_aperture_rates`, so the analytic and the image

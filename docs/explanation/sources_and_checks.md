@@ -16,9 +16,21 @@ product is only valid for the objects it was built from. This page says what the
 holds, how the call checks it, and what the checks look like when they fire.
 
 ```{code-cell} ipython3
+:tags: [remove-cell]
+import matplotlib
+
+matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
+```
+
+```{code-cell} ipython3
+import eyepiece as ep
+import hwostyle
 import jax
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
+import numpy as np
 from example_system import build
+from optixstuff.spectral import Band, Quadrature, Resolution
 from skyscapes import AYOZodi, Scene
 from skyscapes.disk import AYOExozodi
 from skyscapes.physical_model import LambertianPhysicalModel
@@ -27,6 +39,7 @@ from skyscapes.scene import BlackbodyStar, Planet
 import jaxedith
 
 jax.config.update("jax_enable_x64", True)
+hwostyle.use("light")
 
 system = build()
 sources = system.sources
@@ -43,6 +56,31 @@ the table's roughness and exact in the response to the degree of the quadrature.
 [band-integrals page of skyscapes](https://skyscapes.readthedocs.io/en/latest/explanation/band_integrals.html)
 explains the reduction. The result is a {class}`skyscapes.scene.Sources` with the star, the
 planets and the local zodi at the nodes, and with the time it was read at.
+
+To see what a node row is, let's read the star at one node in each of twenty narrow bands
+and draw the rows as a spectrum, with the example's own band marked.
+
+```{code-cell} ipython3
+edges = np.linspace(400.0, 900.0, 21)
+sweep = Quadrature.build([Band(lo, hi) for lo, hi in zip(edges[:-1], edges[1:])], order=1)
+sweep_sources = system.scene.sources(
+    sweep, Resolution.build(sweep, *system.scene.spectral_tables()), 0.0
+)
+node_nm = np.asarray(sweep.nodes_nm)[:, 0]
+fig, ax = plt.subplots(figsize=(4.6, 2.6), layout="constrained")
+ax.plot(node_nm, np.asarray(sweep_sources.star)[:, 0, 0], "o-", ms=3.5, label="star, one node per band")
+ax.plot(
+    [float(system.quadrature.nodes_nm[0, 0])],
+    [float(sources.star[0, 0, 0])],
+    "o",
+    color=plt.rcParams["text.color"],
+    label="the example band, 525 to 575 nm",
+)
+ax.set_xlabel("wavelength (nm)")
+ax.set_ylabel(r"photon flux density (photons/s/m$^2$/nm)")
+ax.legend(fontsize="small")
+plt.show()
+```
 
 The read time is not an argument of `rates`. The record holds it as `sources.times_d`, and
 `rates` reads the one time it holds, so the disk and the sky are read at the time the record
