@@ -80,6 +80,24 @@ for name in terms:
     )
 ```
 
+Let's compare the two ledgers, photons arriving and electrons counted.
+
+```{code-cell} ipython3
+styles = ep.style.SourceStyles(
+    ["planet", "star leakage", "local zodi", "exozodi", "detector", "residual"]
+)
+labels = ["planet", "star leakage", "local zodi", "exozodi"]
+fig, ax = plt.subplots(figsize=(5.0, 2.4), layout="constrained")
+y = np.arange(len(terms))[::-1]
+colors = [styles[n]["color"] for n in labels]
+ax.barh(y + 0.2, [photons[n] for n in terms], height=0.38, color="none", edgecolor=colors, label="photons")
+ax.barh(y - 0.2, [by_hand[n] for n in terms], height=0.38, color=colors, label="electrons")
+ax.set_yticks(y, labels)
+ax.set_xlabel("rate in the aperture (photons/s or electrons/s)")
+ax.legend(loc="upper right")
+plt.show()
+```
+
 From here on, $p$ is the planet's electron rate and $l$, $z$ and $e$ are those of the star
 leakage, the local zodi and the exozodi. The thermal term is zero.
 
@@ -202,7 +220,38 @@ print(f"planet shot noise alone would give {np.sqrt(p * 3600.0):.2f}")
 ```
 
 If the planet's own shot noise were the only noise, the ratio after an hour would be about two and a half
-times higher. The backgrounds, counted twice, are what hold it back.
+times higher. The backgrounds, counted twice, are what hold it back. Let's draw each term of the variance
+against time. The shot-noise terms are straight lines, and the residual climbs as the square of time.
+
+```{code-cell} ipython3
+grid_s = np.logspace(2, 6.5, 100)
+detector_rate = m * n_pix * (dark + cic / frame_time_s)
+lines = {
+    "planet": p * grid_s,
+    "star leakage": m * leak * grid_s,
+    "local zodi": m * zodi * grid_s,
+    "exozodi": m * exo * grid_s,
+    "detector": detector_rate * grid_s,
+    "residual": f2 * grid_s**2,
+}
+fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
+for name, values in lines.items():
+    style = "--" if name == "planet" else "-"
+    ax.plot(
+        grid_s / 3600.0,
+        values,
+        style,
+        color=styles[name]["color"],
+        label=name,
+        zorder=3 if name == "planet" else 2,
+    )
+ax.set_xscale("log")
+ax.set_yscale("log")
+ax.set_xlabel("exposure time (hours)")
+ax.set_ylabel(r"variance (e$^2$)")
+fig.legend(loc="outside right center", fontsize="small")
+plt.show()
+```
 
 ## Solving for the time
 
@@ -235,6 +284,24 @@ sits far below the ceiling.
 no_residual = target**2 * b / p**2
 print(f"no-residual time {no_residual:.1f} s")
 print(f"residual lengthens it by {time_hand / no_residual - 1:.1%}")
+```
+
+Let's draw the ratio with and without the residual and mark the time each one needs.
+
+```{code-cell} ipython3
+plain = p * grid_s / np.sqrt(b * grid_s)
+fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
+ax.plot(grid_s / 3600.0, plain, color=ep.style.neutral(0.5), label="no residual")
+ax.plot(grid_s / 3600.0, snr_by_hand(grid_s), label="with the residual")
+ax.axhline(target, color=ep.style.neutral(0.4), lw=1.0)
+ax.plot([no_residual / 3600.0], [target], "o", color=ep.style.neutral(0.5))
+ax.plot([time_hand / 3600.0], [target], "o", color=plt.rcParams["text.color"])
+ax.set_xscale("log")
+ax.set_yscale("log")
+ax.set_xlabel("exposure time (hours)")
+ax.set_ylabel("signal-to-noise ratio")
+ax.legend(loc="upper left")
+plt.show()
 ```
 
 The residual costs very little here. A worse subtraction would move the ceiling toward the
@@ -315,7 +382,6 @@ parts = {
     "detector": m * n_pix * (dark + cic / frame_time_s) * t,
     "residual": f2 * t**2,
 }
-styles = ep.style.SourceStyles(["planet", "star leakage", "local zodi", "exozodi", "detector", "residual"])
 names = list(parts)
 total = sum(parts.values())
 fig, ax = plt.subplots(figsize=(5.0, 2.6), layout="constrained")
@@ -331,26 +397,35 @@ instrument, which is why the first thing to improve is the sky, not the detector
 
 ## How the ratio grows, and where it stops
 
-We can draw the equation we solved. The ratio grows as $\sqrt{t}$ while the shot-noise
-terms rule, then bends toward the ceiling as the residual takes over.
+We can build the curve we solved in three steps: the planet's shot noise alone, the
+backgrounds added, and the residual added. The ratio grows as $\sqrt{t}$ while the
+shot-noise terms rule, then bends toward the ceiling as the residual takes over.
 
 ```{code-cell} ipython3
 times_s = np.logspace(2, 6.5, 200)
-fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
-ax.plot(times_s / 3600.0, snr_by_hand(times_s), label=r"$\mathrm{S/N}(t)$")
+steps = [
+    ("planet shot noise only", np.sqrt(p * times_s)),
+    ("plus backgrounds", p * times_s / np.sqrt(b * times_s)),
+    ("plus residual", snr_by_hand(times_s)),
+]
+fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.6), sharey=True, layout="constrained")
+for ax, (title, values) in zip(axes, steps):
+    ax.plot(times_s / 3600.0, values)
+    ax.axhline(target, color=ep.style.neutral(0.4), lw=1.0)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("exposure time (hours)")
+    ax.set_title(title)
+    ax.text(times_s[2] / 3600.0, target * 1.1, "target", va="bottom", color=ep.style.neutral(0.4))
+axes[0].set_ylabel("signal-to-noise ratio")
+ax = axes[2]
 ax.axhline(ceiling, color=ep.style.neutral(0.4), ls="--", lw=1.0)
-ax.axhline(target, color=ep.style.neutral(0.4), lw=1.0)
 ax.plot([time_hand / 3600.0], [target], "o", color=plt.rcParams["text.color"])
 ax.text(times_s[2] / 3600.0, ceiling * 0.9, "ceiling", va="top", color=ep.style.neutral(0.4))
-ax.text(times_s[2] / 3600.0, target * 1.1, "target", va="bottom", color=ep.style.neutral(0.4))
-ax.set_xscale("log")
-ax.set_yscale("log")
-ax.set_xlabel("exposure time (hours)")
-ax.set_ylabel("signal-to-noise ratio")
 plt.show()
 ```
 
-The dot is the answer. It sits on the rising part of the curve, well before the ceiling.
+The dot in the last panel is the answer. It sits on the rising part of the curve, well before the ceiling.
 
 ## How many frames
 
