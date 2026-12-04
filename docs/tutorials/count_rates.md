@@ -98,7 +98,27 @@ print(f"separation {separation_arcsec:.4f} arcsec")
 ```
 
 The planet sits straight north of its star. We read it at this one moment, which is
-perihelion on the scene's clock.
+perihelion on the scene's clock. Let's draw the orbit as it appears on the sky, with
+the moment we read marked.
+
+```{code-cell} ipython3
+orbit_d = jnp.linspace(0.0, 365.25, 120)
+orbit_east, orbit_north = np.asarray(scene.positions(orbit_d))[:, 0]
+fig, ax = plt.subplots(figsize=(3.4, 3.0), layout="constrained")
+ax.plot(orbit_east, orbit_north, color=ep.style.neutral(0.6), lw=1.0)
+ax.plot([0.0], [0.0], "*", color=ep.style.neutral(0.2), ms=10, label="star")
+ax.plot([float(east_arcsec)], [float(north_arcsec)], "o", label="planet at day 0")
+ax.set_xlim(0.14, -0.14)  # east is left
+ax.set_ylim(-0.12, 0.12)
+ax.set_aspect("equal")
+ax.set_xlabel("East offset (arcsec)")
+ax.set_ylabel("North offset (arcsec)")
+fig.legend(loc="outside lower center", ncols=2)
+plt.show()
+```
+
+The orbit is a flattened ellipse because we look at it tilted by 60 degrees, and the planet is at
+the top of it, on the end of the long axis where its clock starts.
 
 ## The telescope and instrument set the collecting power
 
@@ -195,6 +215,20 @@ print(f"planet flux density      {planet_flux:.3e} photons/s/m^2/nm")
 print(f"local zodi radiance      {zodi_radiance:.3e} photons/s/m^2/nm/sr")
 print(f"planet / star            {planet_flux / star_flux:.3e}")
 print(f"scene.contrasts at 550nm {float(scene.contrasts(550.0, time_d)[0, 0]):.3e}")
+```
+
+Let's put the two flux densities side by side on a logarithmic axis.
+
+```{code-cell} ipython3
+fig, ax = plt.subplots(figsize=(4.4, 1.6), layout="constrained")
+ax.barh(
+    ["planet", "star"],
+    [planet_flux, star_flux],
+    color=[ep.style.SourceStyles(["planet", "star"])[n]["color"] for n in ("planet", "star")],
+)
+ax.set_xscale("log")
+ax.set_xlabel(r"photon flux density (photons/s/m$^2$/nm)")
+plt.show()
 ```
 
 Both flux densities are per square metre. The planet is fainter than its star by the
@@ -331,6 +365,28 @@ print(f"one planet photon every {1 / planet_rate:.0f} s")
 
 The estimate and the product agree to a few percent, the difference being the rounding of
 the contrast and the throughput. Every other line of the ledger competes with this one.
+We will draw the ledger as it fills, one line at a time, and start with the planet alone.
+
+```{code-cell} ipython3
+terms = ["planet", "star leakage", "local zodi", "exozodi"]
+styles = ep.style.SourceStyles(["planet", "star leakage", "local zodi", "exozodi"])
+
+
+def draw_ledger(filled, xmax=0.1):
+    """Bars for the terms in `filled` (a dict of rates); the rest stay empty."""
+    fig, ax = plt.subplots(figsize=(5.0, 2.0), layout="constrained")
+    ax.barh(
+        terms[::-1],
+        [filled.get(n, 0.0) for n in terms[::-1]],
+        color=[styles[n]["color"] for n in terms[::-1]],
+    )
+    ax.set_xlim(0, xmax)
+    ax.set_xlabel("count rate in the aperture (photons/s)")
+    plt.show()
+
+
+draw_ledger({"planet": planet_rate})
+```
 
 ## Star leakage
 
@@ -346,6 +402,12 @@ $$
 leak_rate = gain_m2 * star_flux * rho * core * width_nm
 print(f"star leakage {leak_rate:.4f} photons/s")
 print(f"leakage / planet = {leak_rate / planet_rate:.3f}")
+```
+
+Here is the ledger with the leakage added.
+
+```{code-cell} ipython3
+draw_ledger({"planet": planet_rate, "star leakage": leak_rate})
 ```
 
 The leakage is a little over half the planet's rate. The raw contrast of $10^{-10}$ says
@@ -387,6 +449,19 @@ print(f"local zodi {zodi_rate:.4f} photons/s")
 print(f"exozodi    {exozodi_rate:.4f} photons/s")
 ```
 
+Let's add both to the ledger.
+
+```{code-cell} ipython3
+draw_ledger(
+    {
+        "planet": planet_rate,
+        "star leakage": leak_rate,
+        "local zodi": zodi_rate,
+        "exozodi": exozodi_rate,
+    }
+)
+```
+
 The exozodi is the largest term, about one and a half times the planet. Three zodis of dust around a
 Sun-like star outshine an Earth twin inside the planet's own aperture, which is why
 exposure times for habitable planets are long. The tutorials count the exozodi's photon
@@ -408,6 +483,29 @@ pixel's:
 n_pix = core * lod_arcsec**2 / detector.pixel_scale_arcsec**2
 print(f"n_pix = {n_pix:.2f}")
 ```
+
+Here is the aperture, a circle of radius 0.7 $\lambda/D$, laid over the detector's pixels.
+
+```{code-cell} ipython3
+pixel = detector.pixel_scale_arcsec
+radius_arcsec = 0.7 * lod_arcsec
+edges = np.arange(-3, 4) * pixel
+fig, ax = plt.subplots(figsize=(3.0, 3.0), layout="constrained")
+for edge in edges:
+    ax.axvline(edge, color=ep.style.neutral(0.7), lw=0.6)
+    ax.axhline(edge, color=ep.style.neutral(0.7), lw=0.6)
+angle = np.linspace(0.0, 2.0 * np.pi, 200)
+ax.plot(radius_arcsec * np.cos(angle), radius_arcsec * np.sin(angle), lw=1.5)
+ax.set_xlim(edges[-1], edges[0])  # east is left
+ax.set_ylim(edges[0], edges[-1])
+ax.set_aspect("equal")
+ax.set_xlabel("East offset from the aperture centre (arcsec)")
+ax.set_ylabel("North offset (arcsec)")
+plt.show()
+```
+
+The aperture covers a few pixels, and its area divided by a pixel's, the count we just
+printed, is how many pixels' worth of dark current and clock-induced charge it pays.
 
 ## The library writes the same ledger
 
@@ -445,13 +543,11 @@ planet's separation, multiplies each source by the collecting power and the aper
 keeps one number per node. Here is the whole ledger at once.
 
 ```{code-cell} ipython3
-styles = ep.style.SourceStyles(["planet", "star leakage", "local zodi", "exozodi"])
-names = ["star leakage", "local zodi", "planet", "exozodi"]
-values = [leak_rate, zodi_rate, planet_rate, exozodi_rate]
-fig, ax = plt.subplots(figsize=(5.0, 2.2), layout="constrained")
-ax.barh(names, values, color=[styles[n]["color"] for n in names])
-ax.set_xlabel("count rate in the aperture (photons/s)")
-plt.show()
+library_rates = {
+    name: float(getattr(rates, key)[0, 0]) * width_nm
+    for name, key in zip(terms, ("planet", "star_leakage", "local_zodi", "exozodi"))
+}
+draw_ledger(library_rates)
 ```
 
 The planet only stands out after its own shot noise is compared with the noise of the
