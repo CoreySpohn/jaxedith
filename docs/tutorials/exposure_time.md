@@ -194,29 +194,31 @@ per second, so it joins the dark current and the clock-induced charge. After $t$
 seconds the signal is $p\,t$ electrons and the variance is
 
 $$
-\sigma^2 = \underbrace{p\,t}_{\text{planet}}
-+ m\,\underbrace{\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame} + \mathrm{RN}^2/t_\mathrm{frame}\big)\Big)\,t}_{\text{backgrounds and detector}}
+\sigma^2 = \underbrace{F_2\,p\,t}_{\text{planet}}
++ m\,\underbrace{\Big(F_2\big(l + z + e + N_\mathrm{pix}(d + c/t_\mathrm{frame})\big) + N_\mathrm{pix}\,\mathrm{RN}^2/t_\mathrm{frame}\Big)\,t}_{\text{backgrounds and detector}}
 + \underbrace{\big[(f_s\,l)^2 + (f_e\,e)^2\big]\,t^2}_{\text{residuals}} .
 $$
 
 Here $f_s$ and $f_e$ are the fractions of the speckle leakage and of the exozodi that
-survive the subtraction. Collect the terms that grow linearly with time into a rate $b$ and
+survive the subtraction, and $F_2$ is the detector's excess noise factor squared: a gain
+stage multiplies the variance of every electron it amplifies by $F_2$, while read noise
+enters after the gain and escapes it. The capital $F_2$ is not the residual $f_2$ below. Collect the terms that grow linearly with time into a rate $b$ and
 the ones that grow with the square into $f_2$, and the signal-to-noise ratio is
 
 $$
 \mathrm{S/N}(t) = \frac{p\,t}{\sqrt{b\,t + f_2\,t^2}},
 \qquad
-b = p + m\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame} + \mathrm{RN}^2/t_\mathrm{frame}\big)\Big),
+b = F_2\,p + m\Big(F_2\big(l + z + e + N_\mathrm{pix}(d + c/t_\mathrm{frame})\big) + N_\mathrm{pix}\,\mathrm{RN}^2/t_\mathrm{frame}\Big),
 \qquad
 f_2 = (f_s\,l)^2 + (f_e\,e)^2 .
 $$
 
 This is the same $b$ and $f_2$ as in the
 [optixstuff page on exposure times](https://optixstuff.readthedocs.io/en/latest/explanation/exposure_time.html),
-where $b$ is the whole per-second variance, the planet's own shot noise included. In
-our system the read noise is zero and we set $f_e = 0$, so the two extra terms drop out and
-$f_2 = (f_s\,l)^2$. Every how-to page that changes $f_e$ or $\mathrm{RN}$ changes exactly
-these terms.
+where $b$ is the whole per-second variance, the planet's own shot noise included. The optixstuff page writes the read noise $\mathrm{RN}$ as
+$\sigma_\mathrm{r}$. In our system $F_2 = 1$, the read noise is zero and we set $f_e = 0$,
+so the extra terms drop out and $f_2 = (f_s\,l)^2$. Every how-to page that changes $f_e$ or
+$\mathrm{RN}$ changes exactly these terms.
 
 Here is an instance, after one hour.
 
