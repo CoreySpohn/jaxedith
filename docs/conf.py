@@ -1,6 +1,15 @@
 """Sphinx configuration file."""
 
+import os
+from pathlib import Path
+
 import jaxedith
+
+# The executed pages import docs/example_system.py in their kernels.
+_docs = str(Path(__file__).parent.resolve())
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, [_docs, os.environ.get("PYTHONPATH")])
+)
 
 project = "jaxedith"
 copyright = "2026, Corey Spohn"
