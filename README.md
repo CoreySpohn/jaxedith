@@ -7,6 +7,10 @@ terms, evaluated in JAX. It returns an `optixstuff.Rates` record, which
 ratio or an exposure time. The package has five functions: `rates`, `scene_rates`,
 `photon_counting_frame_time`, and the one-call `planet_exposure_time` and `planet_snr`.
 
+The [documentation](https://jaxedith.readthedocs.io/en/latest/) walks through one exposure
+time computed by hand, term by term, and matches it with these functions. Start with the
+[count-rate tutorial](https://jaxedith.readthedocs.io/en/latest/tutorials/count_rates.html).
+
 ## Usage
 
 This example needs `curves` (an `optixstuff.PerformanceCurves` measured for the
@@ -180,7 +184,7 @@ records.
 Scalar pyEDITH, EXOSIMS and AYO comparison implementations live in
 `tests/reference/` in the source checkout. They support cross-code benchmarks
 and convention checks, and are excluded from the wheel and source distribution.
-See [comparison references](docs/explanation/variants.md) for their scope.
+See [comparison references](docs/explanation/comparison_references.md) for their scope.
 
 ## Installation
 
