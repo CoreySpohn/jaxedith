@@ -17,8 +17,11 @@ through a year and reads an exposure time for each planet and time.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
@@ -98,12 +101,12 @@ False reads zero, and its exposure time is then invalid.
 
 The record goes to {func}`optixstuff.exposure_time` unchanged and returns one time per band,
 planet and time. The frame time is one number, or one per band, shared by every planet and
-time, so we state it. We use 3 s, about what the tutorial's photon-counting rule gave for
+time, so we state it. We use 4.3 s, about what the tutorial's photon-counting rule gave for
 the Earth-like planet; the [frame-time how-to](set_the_frame_time.md) covers the choice.
 
 ```{code-cell} ipython3
 pp = ox.PostProcessing(1 / 30, 0.0, background_variance_factor=2.0)
-frame_time_s = 3.0
+frame_time_s = 4.3
 result = ox.exposure_time(
     record, system.detector, 7.0, frame_time_s=frame_time_s, post_processing=pp
 )
@@ -137,12 +140,13 @@ for k, name in enumerate(names):
     top.plot(time_d, separation_lod[k], color=style["color"], label=name)
     bottom.plot(time_d, hours[k], color=style["color"], marker=style["marker"], ms=3.5)
     miss = ~reachable[k]
-    bottom.plot(time_d[miss], np.full(miss.sum(), 1e3), "x", color=style["color"])
+    # offset the markers of the two planets so that both can be counted
+    bottom.plot(time_d[miss], np.full(miss.sum(), 1e3 * 1.6**k), "x", color=style["color"])
 bottom.plot([], [], "x", color=ep.style.neutral(0.4), label="not reachable")
 top.set_ylabel(r"separation ($\lambda/D$)")
 top.legend(frameon=False, ncols=2, loc="upper center")
 bottom.set_yscale("log")
-bottom.set_ylim(0.3, 2e3)
+bottom.set_ylim(0.3, 4e3)
 bottom.legend(frameon=False, loc="upper left")
 bottom.set_ylabel("time to S/N 7 (hours)")
 bottom.set_xlabel("time from the scene epoch (days)")
@@ -163,14 +167,21 @@ for day in (90.0, 270.0):
 ```
 
 At the first conjunction the planet is behind its star and fully lit, and its contrast is
-the highest of the year, yet the exposure there is not the shortest: the planet is so close
-to the star that the throughput of the curves is low and the star's leakage and the
-exozodi are strong.
+the highest of the year, yet the exposure there is not the shortest: the planet is close
+enough to the star that the throughput of the curves has dropped and the exozodi, which
+brightens toward the star, is stronger.
 
 At the second conjunction the planet is in front of its star as a thin
-crescent, its rate falls below the ceiling set by the residual speckle, and no exposure
-reaches the target. The shortest exposures are in between, where the separation is wide
-enough for the throughput to recover and the phase is still good.
+crescent and its contrast is about a sixtieth of its value at the first. Its S/N ceiling, the limit
+set by the speckle residual, falls below 7, and no exposure reaches the target. The shortest
+exposures are in between, where the separation is wide enough for the throughput to recover
+and the phase is still good.
+
+The second planet is unreachable for about 150 days for the same reason. The curves
+have a flat raw contrast of $10^{-10}$, so the ceiling is $30$ times the planet's contrast
+divided by $10^{-10}$, and a planet fainter than $2.3\times10^{-11}$ cannot reach S/N 7 at
+any length. That planet passes through its crescent phase between days 135 and 285, and its
+contrast, which is below that threshold throughout, falls to $7\times10^{-12}$ at the faintest.
 
 ## What to do next
 

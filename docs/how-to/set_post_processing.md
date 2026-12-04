@@ -18,8 +18,11 @@ each does to the system of the tutorials.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
@@ -73,14 +76,15 @@ background_variance_factor)` takes, in order,
   own shot noise.
 
 The third has no default and is keyword-only, because no subtraction at all is a different
-assumption from a perfect subtraction. The tutorial derives where each number enters the
-[signal-to-noise equation](../tutorials/exposure_time.md), and the
+assumption from a perfect subtraction. The [exposure-time tutorial](../tutorials/exposure_time.md) writes the general
+signal-to-noise equation once, and these are the numbers $f_s$, $f_e$ and $m$ in it. The
 [explanation page](../explanation/post_processing.md) says which code uses which values.
 
 ## AYO and pyEDITH
 
-Both codes subtract a reference image and so double the background variance, $m = 2$. The
-speckle fraction is the inverse of the post-processing factor `ppf`, and the exozodi
+Altruistic Yield Optimization (AYO) and pyEDITH, the exposure-time calculator of the
+Habitable Worlds Observatory, both subtract a reference image and so double the background variance, $m = 2$. The
+speckle fraction is the inverse of the post-processing factor, `ppf`, the factor by which the subtraction reduces the starlight, and the exozodi
 fraction is the inverse of its own factor, `ez_ppf`. With a `ppf` of 30 and a perfect
 exozodi subtraction:
 
@@ -91,7 +95,7 @@ print(f"AYO and pyEDITH style: {hours(ayo):.2f} hours")
 
 ## EXOSIMS characterization
 
-EXOSIMS characterization subtracts nothing, so $m = 1$, and its speckle fraction is the
+The EXOSIMS survey simulator's characterization mode subtracts nothing, so $m = 1$, and its speckle fraction is the
 product of its `ppFact` and a stability factor. Keeping the same 1/30 for the comparison:
 
 ```{code-cell} ipython3
@@ -101,8 +105,8 @@ print(f"ratio to AYO: {hours(exosims) / hours(ayo):.2f}")
 ```
 
 The time falls by less than the factor of two in the variance, because the planet's own shot
-noise is counted once in both conventions and is a smaller share of the noise at
-$m = 1$. The EXOSIMS detection mode leaves the planet's shot noise out of the variance, and
+noise is counted once in both conventions and is a larger share of the variance at
+$m = 1$, so it does not halve. The EXOSIMS detection mode leaves the planet's shot noise out of the variance, and
 no setting of this record reproduces it.
 
 ## How much the speckle subtraction is worth
@@ -115,8 +119,9 @@ ppf = np.array([1.0, 2.0, 3.0, 5.0, 10.0, 30.0, 100.0])
 times = []
 for factor in ppf:
     times.append(hours(ox.PostProcessing(1 / factor, 0.0, background_variance_factor=2.0)))
-leak_e = 0.9 * float(rates.star_leakage[0, 0]) * 100.0
-planet_e = 0.9 * float(rates.planet[0, 0]) * 100.0
+width_nm = float(system.quadrature.weights()[0, 0])
+leak_e = 0.9 * float(rates.star_leakage[0, 0]) * width_nm
+planet_e = 0.9 * float(rates.planet[0, 0]) * width_nm
 for factor, t in zip(ppf, times):
     ceiling = planet_e / (leak_e / factor)
     print(f"ppf {factor:5.0f}: ceiling {ceiling:6.1f}, time {t:8.2f} h")

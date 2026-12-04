@@ -10,14 +10,17 @@ mystnb:
 # Where the curves can be read
 
 Performance curves are measured on a finite array, along one radial cut, for one telescope
-and one star. A planet outside what was measured has no honest rate, and a calculator that
+and one star. A planet outside what was measured has no trustworthy rate, and a calculator that
 extrapolates would invent a number. This page says what jaxedith reads, what it refuses, and
 how each refusal shows up in the result.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
@@ -32,8 +35,8 @@ differ.
 
 The aperture is fixed in angle within a band. The curves are read at the band-centre
 $\lambda/D$ for every node, so a quadrature built for jaxedith uses `field_lod=0`, also when
-the selected view is passed as a break model: a field radius would add nodes and change
-nothing.
+the selected view is passed as a model that reads a field of view: a field radius would add
+nodes and change nothing.
 
 ## The support interval
 
@@ -45,10 +48,9 @@ overlap of three ranges in $\lambda/D$:
   `data_extent_lod` minus the aperture radius;
 - for a scene with a disk or a local zodi, the span of the band's sky-transmission profile.
 
-A nonempty interval includes its endpoints, with a roundoff allowance of two float32 machine
-epsilons at each endpoint's scale for the radial norm and the angular conversion. Both
-precision lanes use the same float32 grid in arcseconds, so a planet on an endpoint is in or
-out in both.
+A nonempty interval includes its endpoints, with a small allowance for floating-point
+roundoff at each endpoint, so a planet that sits exactly on an endpoint is read in both
+single and double precision.
 
 Let's see the edge for the example system. We read the four terms at positions on a line
 from the star out to beyond the measured array, with the planet's flux density fixed.
@@ -101,13 +103,14 @@ as far as `data_extent_lod`, so the edge is set by the second range. Now the fou
 across it.
 
 ```{code-cell} ipython3
+width_nm = float(system.quadrature.weights()[0, 0])
 names = ["planet", "star leakage", "local zodi", "exozodi"]
 fields = ["planet", "star_leakage", "local_zodi", "exozodi"]
 styles = ep.style.SourceStyles(names)
 fig, ax = plt.subplots(figsize=(5.4, 3.2), layout="constrained")
 ax.axvspan(edge, 17.0, color=ep.style.neutral(0.15), alpha=0.5, lw=0)
 for name, field in zip(names, fields):
-    values = np.asarray(getattr(rates, field)[:, 0, 0]) * 100.0
+    values = np.asarray(getattr(rates, field)[:, 0, 0]) * width_nm
     ax.plot(
         np.asarray(separation_lod)[supported],
         values[supported],

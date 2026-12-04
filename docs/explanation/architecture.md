@@ -125,7 +125,7 @@ The division follows the physics, so each question has one home.
   reduction.
 - **jaxedith** owns the arithmetic between them: a collecting area, a throughput, a source
   and an aperture, per node.
-- The survey simulator owns overheads and rolls, which an exposure time does not include.
+- A survey simulator, such as EXOSIMS, owns the overheads of slewing and settling and the spacecraft roll between observations, which an exposure time does not include.
 
 The reduction is the same one the image path uses, described in optixstuff's page on
 [how an exposure time is computed](https://optixstuff.readthedocs.io/en/latest/explanation/exposure_time.html).

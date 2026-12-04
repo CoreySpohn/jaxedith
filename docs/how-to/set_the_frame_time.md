@@ -12,13 +12,16 @@ mystnb:
 A detector reads out in frames, and two of its noise sources are paid once per frame:
 clock-induced charge and read noise. An exposure time therefore depends on the frame time
 as well as on the rates, and {func}`optixstuff.exposure_time` requires it as an explicit
-argument. This page shows the three ways to supply it and how much the choice matters for
+argument. This page shows the two ways to supply it, the photon-counting rule and a fixed time, and how much the choice matters for
 the system of the tutorials, with and without read noise.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
@@ -89,7 +92,8 @@ thousandth of an electron per pixel per frame adds little next to the sky.
 ## What read noise does
 
 Read noise changes that. A detector with 3 electrons of read noise pays a variance of 9
-per pixel per frame, so many short frames are costly. We rebuild the detector with the
+per pixel per frame, the $\mathrm{RN}^2/t_\mathrm{frame}$ term of the
+[signal-to-noise equation](../tutorials/exposure_time.md), so many short frames are costly. We rebuild the detector with the
 same QE and dark current and the extra noise.
 
 ```{code-cell} ipython3
@@ -105,6 +109,8 @@ print(noisy)
 frame_times = np.logspace(-0.5, 3.0, 60)
 quiet_hours = [hours(system.detector, f) for f in frame_times]
 noisy_hours = [hours(noisy, f) for f in frame_times]
+print(f"read noise 3, photon-counting frame time: {hours(noisy, photon_counting):.0f} hours")
+print(f"read noise 3, frame time {frame_times[-1]:.0f} s: {noisy_hours[-1]:.2f} hours")
 ```
 
 ```{code-cell} ipython3
@@ -122,8 +128,9 @@ ax.legend(frameon=False, loc="upper right")
 plt.show()
 ```
 
-With read noise, the time falls steeply as frames lengthen and meets the noiseless curve
-only at frames of hundreds of seconds. The photon-counting rule picks a short frame, so it
+With read noise, the time falls steeply as frames lengthen and approaches the noiseless
+curve only at frames of about a thousand seconds or longer: even there it is about a
+third longer. The photon-counting rule picks a short frame, so it
 only makes sense for a detector whose read noise is effectively zero. Without read noise the
 curve is nearly flat.
 

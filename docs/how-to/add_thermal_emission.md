@@ -64,8 +64,11 @@ R_\mathrm{thermal} = A_\mathrm{geo}\, e\, B(\lambda, T)\, \Omega ,
 B = \frac{2c}{\lambda^4}\,\frac{1}{e^{hc/\lambda k_B T} - 1} .
 $$
 
-At 550 nm this is a vanishing number, because 270 K light is far from visible. Let's check the
-formula at a longer wavelength as well, where the term matters.
+Both $\lambda$ and the aperture's solid angle depend on wavelength: the aperture is a fixed
+number of $\lambda/D$, so its angular size, and with it $\Omega$, grows as $\lambda^2$. At
+550 nm the term is a vanishing number, because 270 K light is far from visible. Let's check the
+formula at longer wavelengths as well, where the term matters, with the aperture rescaled
+to each wavelength.
 
 ```{code-cell} ipython3
 def planck_photon_radiance(wavelength_nm, temperature_K):
@@ -75,21 +78,32 @@ def planck_photon_radiance(wavelength_nm, temperature_K):
     return 2.0 * c / wavelength_m**4 / jnp.expm1(exponent) * 1e-9
 
 
-solid_angle = (
-    float(system.curves.evaluate("core_area_lod2", 5.2))
-    * (system.frame.lod_to_arcsec(550.0) * arcsec2rad) ** 2
-)
+area_m2 = float(system.selected.pupil.collecting_area_m2)
+core = float(system.curves.evaluate("core_area_lod2", 6.2))
+width_nm = float(system.quadrature.weights()[0, 0])
 for wavelength in (550.0, 2000.0, 5000.0):
+    solid_angle = core * (system.frame.lod_to_arcsec(wavelength) * arcsec2rad) ** 2
     band_nodes = jnp.array([wavelength])
     library = float(system.selected.thermal_photon_rate_per_sr(band_nodes)[0]) * solid_angle
-    by_hand = 28.0 * 0.1 * float(planck_photon_radiance(wavelength, 270.0)) * solid_angle
-    print(f"{wavelength:6.0f} nm: by hand {by_hand:.4e}, library {library:.4e} photons/s/nm")
+    by_hand = area_m2 * 0.1 * float(planck_photon_radiance(wavelength, 270.0)) * solid_angle
+    print(
+        f"{wavelength:6.0f} nm: by hand {by_hand:.4e}, library {library:.4e} photons/s/nm, "
+        f"{library * width_nm:.3e} photons/s in {width_nm:.0f} nm"
+    )
+visible = {
+    name: float(getattr(rates, name)[0, 0]) * width_nm
+    for name in ("planet", "star_leakage", "local_zodi", "exozodi")
+}
+print({name: round(value, 4) for name, value in visible.items()}, "photons/s, visible")
 ```
 
 The two columns agree at every wavelength, and the term rises by many orders of magnitude
-between the visible and the thermal infrared. At 550 nm it is negligible next to the other
-terms of the ledger, so a visible-light calculation can leave `warm_emission` unset. The same
-telescope at a few microns is a bright source.
+between the visible and the thermal infrared. The last line shows the visible ledger of this
+system, a few hundredths of a photon per second per term, and the thermal term at 550 nm is
+some twenty-eight orders of magnitude below it, so a visible-light calculation can leave
+`warm_emission` unset. At 2 microns, in a band of the same width, the warm telescope
+delivers about 2 photons per second into the aperture, and at 5 microns millions, which is
+why an infrared calculation cannot.
 
 ## Warm emission sits on the instrument
 

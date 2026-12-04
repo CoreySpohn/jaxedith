@@ -19,7 +19,8 @@ holds, how the call checks it, and what the checks look like when they fire.
 import jax
 import jax.numpy as jnp
 from example_system import build
-from skyscapes import Scene
+from skyscapes import AYOZodi, Scene
+from skyscapes.disk import AYOExozodi
 from skyscapes.physical_model import LambertianPhysicalModel
 from skyscapes.scene import BlackbodyStar, Planet
 
@@ -104,10 +105,11 @@ print(f"planet by contrast {float(by_contrast.planet[0, 0]):.6e}")
 
 The two agree because the contrast here is the scene's own.
 
-## The stamps catch a mismatched pair
+## A record remembers what it was built from
 
-`sources` names what it was built from without holding it. It carries digests of the
-scene's frame, local zodi and star, and of the quadrature's layout and node values. `rates`
+`sources` names what it was built from without holding it. It carries a short fingerprint,
+a stamp, of the scene's frame, local zodi and star, and of the quadrature's layout and node
+values. `rates`
 compares them with the live `scene` and `quadrature` through
 `skyscapes.scene.check_sources`. If a different star, frame or local zodi is passed, or a
 quadrature with another layout or other node values (even with the same node count), it
@@ -127,6 +129,8 @@ other_star = Scene.from_classical(
     W_rad=0.0,
     w_rad=0.0,
     M0_rad=0.0,
+    disk=AYOExozodi(level_zodis=3.0),
+    local_zodi=AYOZodi(),
 )
 try:
     jaxedith.rates(
@@ -143,11 +147,11 @@ except Exception as error:
     print(f"{type(error).__name__}: {str(error).split(' (')[0]}")
 ```
 
-The message names the first owner that differs; this scene has no local zodi, which is
-one of the differences. The disk, the planets and the field sources are read live and are not compared, so a fit
+The message names the owner that differs, here the star: the two scenes share every other
+input. The disk, the planets and the field sources are read live and are not compared, so a fit
 that varies them can reuse one record.
 
-A record whose facts cannot be verified, one built under `jax.jit` or stored before the
+A record whose stamps cannot be verified, one built under `jax.jit` or stored before the
 stamps existed, is read with one {class}`hwoutils.provenance.UnverifiedWarning`. Under a
 trace the read is silent, so call `check_sources` on the host first. For a strict run,
 promote the warning to an error with

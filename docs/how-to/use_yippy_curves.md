@@ -1,13 +1,16 @@
 # Use curves measured for a real coronagraph
 
-The tutorials use analytic curves so that every number can be traced. A real calculation
+The tutorials use made-up analytic curves so that every number can be traced, and their
+times are not predictions. A real calculation
 uses curves measured from a coronagraph design, and
 [yippy](https://yippy.readthedocs.io/en/latest/) makes them. A yippy `Coronagraph` selects an
 {class}`optixstuff.PerformanceCurves` record for an aperture rule, and that record goes to
 {func}`jaxedith.rates` as `curves`.
 
-The example needs a yippy package on disk or downloaded through its catalog, which a
-documentation build does not fetch, so the block is not executed.
+The example uses the public EAC1 design, an actively corrected vortex coronagraph for a
+7.2 m telescope, which yippy downloads on first use. The tutorials borrow that design's
+telescope pupil and nothing else of it, so their numbers and the numbers from the real
+curves differ.
 
 ```python notest
 import optixstuff as ox

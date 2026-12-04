@@ -17,8 +17,11 @@ result. This page draws both sweeps for the system of the tutorials.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
@@ -101,11 +104,11 @@ rather than an extrapolation. The
 
 ## Map it over contrast
 
-The other sweep fixes the position at the tutorial's 5.2 $\lambda/D$ and varies the planet's
+The other sweep fixes the position at the tutorial's 6.2 $\lambda/D$ and varies the planet's
 contrast, from a dim planet to a bright one.
 
 ```{code-cell} ipython3
-contrasts = jnp.logspace(-11.0, -9.0, 60)
+contrasts = jnp.logspace(-11.5, -9.0, 60)
 over_contrast = jax.jit(jax.vmap(lambda c: exposure_hours(jnp.array(0.0983), c)))
 hours_c = np.asarray(over_contrast(contrasts))
 reachable_c = np.isfinite(hours_c)
@@ -117,26 +120,41 @@ print(f"faintest reachable contrast {faintest:.2e}")
 fig, (left, right) = plt.subplots(1, 2, figsize=(7.0, 3.0), layout="constrained")
 color = ep.style.SourceStyles(["planet"])["planet"]["color"]
 left.plot(separation_lod, hours, color=color)
-left.axvline(float(system.curves.data_extent_lod - system.curves.rule.radius_lod), color=ep.style.neutral(0.4), lw=1.0)
+edge = float(system.curves.data_extent_lod - system.curves.rule.radius_lod)
+grey = ep.style.neutral(0.4)
+left.axvline(edge, color=grey, lw=1.0)
+left.text(edge - 0.3, 3e2, "edge of the\nsupported array", ha="right", color=grey)
+left.axvline(float(system.curves.iwa_lod), color=grey, lw=1.0, ls=":")
+left.text(float(system.curves.iwa_lod) + 0.3, 3e2, "recorded\nIWA", color=grey)
+left.set_xlim(0, 17)
 left.set_xlabel(r"separation ($\lambda/D$)")
 left.set_ylabel("time to S/N 7 (hours)")
 left.set_yscale("log")
 left.set_ylim(top=1e3)
 right.plot(np.asarray(contrasts), hours_c, color=color)
-right.axvline(faintest, color=ep.style.neutral(0.4), lw=1.0)
+right.axvline(faintest, color=grey, lw=1.0)
+right.text(faintest * 1.15, 3e2, "faintest\nreachable", color=grey)
 right.set_xscale("log")
+ticks = [5e-12, 1e-11, 2e-11, 5e-11, 1e-10, 3e-10, 1e-9]
+right.set_xlim(3e-12, 1.3e-9)
+right.set_xticks(ticks, [f"{t:.0e}".replace("e-0", "e-") for t in ticks], fontsize=7)
+right.minorticks_off()
 right.set_yscale("log")
 right.set_xlabel("planet-to-star contrast")
 right.set_ylabel("time to S/N 7 (hours)")
 plt.show()
 ```
 
-In the left panel the time falls steeply from the inner working angle as the throughput
+In the left panel the time falls steeply as the planet moves out and the throughput
 rises, then flattens as the throughput saturates and the backgrounds stop changing. The
-line marks the edge of the supported array. In the right panel the time falls steeply
+solid line marks the edge of the supported array, beyond which the time is NaN. The dotted
+line is the inner working angle recorded in the curves. It is a label and has no effect:
+the curves return a finite time inside it, because the toy throughput is small there but
+not zero. A real design's throughput is nearly zero inside its inner working angle, and the
+time there grows without bound for that reason. In the right panel the time falls steeply
 as the planet brightens, and it grows without bound toward the line: below that contrast the
-planet's rate is under the ceiling set by the residual speckle, and no exposure reaches S/N
-7. Fainter planets are not hard to see with this subtraction, they are impossible to see.
+planet's S/N ceiling falls below 7, and no exposure reaches the target. Fainter planets are
+not hard to see with this subtraction, they are impossible to see.
 
 ## What to do next
 
