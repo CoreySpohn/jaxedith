@@ -114,7 +114,8 @@ print(f"record.planet  (W, Q, K, T): {record.planet.shape}")
 print(f"record.n_pix   (W, K, T):    {record.n_pix.shape}")
 ```
 
-Each field of the record is a curve over the time axis. Let's draw the four terms at the three times.
+Each field of the record is a curve over the time axis. Look at how the exozodi and the planet climb
+with time while the star leakage and the local zodi stay nearly flat.
 
 ```{code-cell} ipython3
 width_nm = float(system.quadrature.weights()[0, 0])

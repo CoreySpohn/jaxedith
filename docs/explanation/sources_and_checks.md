@@ -68,16 +68,16 @@ sweep_sources = system.scene.sources(
 )
 node_nm = np.asarray(sweep.nodes_nm)[:, 0]
 fig, ax = plt.subplots(figsize=(4.6, 2.6), layout="constrained")
-ax.plot(node_nm, np.asarray(sweep_sources.star)[:, 0, 0], "o-", ms=3.5, label="star, one node per band")
+ax.plot(node_nm, np.asarray(sweep_sources.star)[:, 0, 0] * 1e-6, "o-", ms=3.5, label="star, one node per band")
 ax.plot(
     [float(system.quadrature.nodes_nm[0, 0])],
-    [float(sources.star[0, 0, 0])],
+    [float(sources.star[0, 0, 0]) * 1e-6],
     "o",
     color=plt.rcParams["text.color"],
     label="the example band, 525 to 575 nm",
 )
 ax.set_xlabel("wavelength (nm)")
-ax.set_ylabel(r"photon flux density (photons/s/m$^2$/nm)")
+ax.set_ylabel("flux density\n" r"($10^6$ photons/s/m$^2$/nm)")
 ax.legend(fontsize="small")
 plt.show()
 ```

@@ -109,8 +109,8 @@ visible = {
 print({name: round(value, 4) for name, value in visible.items()}, "photons/s, visible")
 ```
 
-Let's draw the thermal term across the near and thermal infrared, against the four terms the
-visible ledger holds.
+Let's draw the thermal term across the near and thermal infrared, against the band the four terms of
+the visible ledger span.
 
 ```{code-cell} ipython3
 styles = ep.style.SourceStyles(
@@ -128,14 +128,18 @@ scan = np.array(
 )
 fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
 ax.plot(scan_nm / 1000.0, scan, color=plt.rcParams["text.color"], label="thermal")
-for name, value in visible.items():
-    label = name.replace("_", " ")
-    ax.axhline(value, color=styles[label]["color"], ls="--", lw=1.0, label=label)
+ax.axhspan(
+    min(visible.values()),
+    max(visible.values()),
+    color=ep.style.neutral(0.6),
+    alpha=0.5,
+    label="visible ledger terms",
+)
 ax.set_yscale("log")
-ax.set_ylim(1e-8, 1e8)
+ax.set_ylim(1e-30, 1e10)
 ax.set_xlabel("wavelength (micron)")
 ax.set_ylabel("rate in the aperture (photons/s)")
-fig.legend(loc="outside right center", fontsize="small")
+ax.legend(loc="lower right")
 plt.show()
 ```
 

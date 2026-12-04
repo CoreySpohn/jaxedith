@@ -112,6 +112,7 @@ ax.barh(
     [float(getattr(rates, t)[0, 0]) * width_nm for t in terms[::-1]],
     color=[styles[n]["color"] for n in names[::-1]],
 )
+ax.text(0.0, "thermal", "  zero", va="center")
 ax.set_xlabel("rate in the aperture (photons/s)")
 plt.show()
 ```

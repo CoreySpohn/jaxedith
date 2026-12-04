@@ -56,10 +56,15 @@ print(f"planet shot noise {planet:.0f} + backgrounds counted twice {2 * backgrou
 Let's look at the three distributions.
 
 ```{code-cell} ipython3
-bins = np.arange(-60, 190, 4)
+bins = np.arange(-60, 154, 4)
 fig, ax = plt.subplots(figsize=(5.0, 2.6), layout="constrained")
-for name, values in (("science", science), ("reference", reference), ("difference", difference)):
-    ax.hist(values, bins=bins, histtype="step", density=True, label=name)
+looks = (
+    ("science", science, ep.style.neutral(0.55), "-", 1.0),
+    ("reference", reference, ep.style.neutral(0.8), "--", 1.0),
+    ("difference", difference, plt.rcParams["text.color"], "-", 2.0),
+)
+for name, values, color, line, width in looks:
+    ax.hist(values, bins=bins, histtype="step", density=True, color=color, ls=line, lw=width, label=name)
 ax.set_xlabel("counts in one frame (electrons)")
 ax.set_ylabel("probability density")
 ax.legend()
@@ -99,12 +104,12 @@ residual as $x$, and the residual overtakes the noise at $x = 1$.
 ```{code-cell} ipython3
 x = np.logspace(-2, 2, 100)
 fig, ax = plt.subplots(figsize=(4.4, 2.6), layout="constrained")
-ax.plot(x, np.sqrt(x), label=r"noise, $\sqrt{b\,t}$")
-ax.plot(x, x, label=r"residual, $f_s\,l\,t$")
+ax.plot(x, np.sqrt(x), color=ep.style.neutral(0.7), label=r"noise, $\sqrt{b\,t}$")
+ax.plot(x, x, color=ep.style.neutral(0.7), ls="--", label=r"residual, $f_s\,l\,t$")
 ax.set_xscale("log")
 ax.set_yscale("log")
 ax.set_xlabel(r"time in units of $b/(f_s\,l)^2$")
-ax.set_ylabel(r"electrons, in units of $b/(f_s\,l)$")
+ax.set_ylabel("scaled electrons")
 ax.legend()
 plt.show()
 ```
