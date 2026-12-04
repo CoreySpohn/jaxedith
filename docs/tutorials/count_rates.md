@@ -127,8 +127,8 @@ telescope is the one the public EAC1 coronagraph design, a 7.2 m class segmented
 was computed for, so that the library's examples share one telescope. Its pupil carries
 two sizes: the circumscribed diameter, the diameter of the smallest circle around the
 aperture, and the collecting area, the open area that actually gathers light. The
-collecting area is smaller than the circle's, because of segment gaps and the central
-obstruction. Our one instrument, `imager`, has optics that pass 0.4 of the light and a
+collecting area is smaller than the circle's, because the segmented outline does not fill
+the circle and the segments have gaps between them. Our one instrument, `imager`, has optics that pass 0.4 of the light and a
 detector that turns a photon into an electron with a probability of 0.9, the quantum
 efficiency (QE).
 
