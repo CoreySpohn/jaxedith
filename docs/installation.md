@@ -23,10 +23,9 @@ for shared-system caveats and CUDA-runtime troubleshooting.
 
 ## Sibling libraries
 
-The reader requires the photon scene, aperture performance, shared-grid and
-detector contracts described in the README. This branch is tested against
-coordinated unreleased versions; published dependency floors are not yet
-verified for those contracts.
+jaxedith reads a scene from skyscapes and performance curves and a detector from
+optixstuff. yippy measures the curves from a coronagraph design, and the documentation
+uses it to read a telescope pupil.
 
 | Package | Role |
 |---|---|

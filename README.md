@@ -191,6 +191,3 @@ See [comparison references](docs/explanation/comparison_references.md) for their
 ```bash
 pip install jaxedith
 ```
-
-The development tests use coordinated unreleased versions of optixstuff and
-skyscapes; published dependency floors have not yet been verified for this API.

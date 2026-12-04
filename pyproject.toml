@@ -37,6 +37,7 @@ docs = [
     "matplotlib>=3.10.8",
     "eyepiece>=1.0.0",
     "hwostyle>=1.7.0",
+    "yippy>=5.0.0",
 ]
 test = [
     "ineedvalidation>=1.1.0",

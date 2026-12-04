@@ -19,12 +19,16 @@ same inputs to the library.
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
+import warnings
+
 import matplotlib
 
+warnings.filterwarnings("ignore", message="IProgress")
 matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 ```
 
-The system is the one built in the previous tutorial. The module that rebuilds it with the
+The system is the one built in the previous tutorial: an Earth twin at 10 pc, the EAC1
+telescope, a 525 to 575 nm band and made-up curves. The module that rebuilds it with the
 same cells is `docs/example_system.py`, so this page starts from the objects it made.
 
 ```{code-cell} ipython3
@@ -64,7 +68,7 @@ Let's do the same by hand: each term of the ledger, in photons per second, is mu
 by 0.9.
 
 ```{code-cell} ipython3
-width_nm = 100.0
+width_nm = float(system.quadrature.weights()[0, 0])
 terms = ["planet", "star_leakage", "local_zodi", "exozodi"]
 photons = {name: float(getattr(rates, name)[0, 0]) * width_nm for name in terms}
 by_hand = {name: 0.9 * value for name, value in photons.items()}
@@ -129,8 +133,9 @@ A few seconds per frame, because the aperture has a modest electron rate. The ho
 
 The planet is found by subtracting a reference image of the star, so the final image
 carries the noise of two images. The AYO and pyEDITH convention counts that as a
-*background variance factor* $m = 2$ on every noise source except the planet's own shot
-noise, because the planet appears in the science image only.
+*background variance factor* $m = 2$ on every background, the exozodi included, and on
+the detector's noise, and not on the planet's own shot noise, because the planet appears
+in the science image only.
 
 The subtraction also removes only part of the starlight: a fraction $f_s = 1/30$ of the
 speckle leakage survives as a structured residual, whose size grows with time as
@@ -148,23 +153,36 @@ print(f"background variance factor  {float(pp.background_variance_factor):.1f}")
 
 ## The signal-to-noise equation
 
-We now have every term. After $t$ live seconds the signal is $p t$ electrons and the
-variance is
+We now have every term, and here is the general equation that the rest of these pages
+refer back to. A detector with read noise $\mathrm{RN}$ electrons per pixel per frame
+pays a variance $\mathrm{RN}^2$ per pixel per frame, which is $\mathrm{RN}^2/t_\mathrm{frame}$
+per second, so it joins the dark current and the clock-induced charge. After $t$ live
+seconds the signal is $p\,t$ electrons and the variance is
 
 $$
 \sigma^2 = \underbrace{p\,t}_{\text{planet}}
-+ m\,\underbrace{\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame}\big)\Big)\,t}_{\text{backgrounds and detector}}
-+ \underbrace{(f_s\,l)^2\,t^2}_{\text{residual}} .
++ m\,\underbrace{\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame} + \mathrm{RN}^2/t_\mathrm{frame}\big)\Big)\,t}_{\text{backgrounds and detector}}
++ \underbrace{\big[(f_s\,l)^2 + (f_e\,e)^2\big]\,t^2}_{\text{residuals}} .
 $$
 
-Collect the terms that grow linearly with time into a rate $b$ and the one that grows with
-the square into $f_2 = (f_s\,l)^2$, and the signal-to-noise ratio is
+Here $f_s$ and $f_e$ are the fractions of the speckle leakage and of the exozodi that
+survive the subtraction. Collect the terms that grow linearly with time into a rate $b$ and
+the ones that grow with the square into $f_2$, and the signal-to-noise ratio is
 
 $$
 \mathrm{S/N}(t) = \frac{p\,t}{\sqrt{b\,t + f_2\,t^2}},
 \qquad
-b = p + m\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame}\big)\Big).
+b = p + m\Big(l + z + e + N_\mathrm{pix}\big(d + c/t_\mathrm{frame} + \mathrm{RN}^2/t_\mathrm{frame}\big)\Big),
+\qquad
+f_2 = (f_s\,l)^2 + (f_e\,e)^2 .
 $$
+
+This is the same $b$ and $f_2$ as in the
+[optixstuff page on exposure times](https://optixstuff.readthedocs.io/en/latest/explanation/exposure_time.html),
+where $b$ is the whole per-second variance, the planet's own shot noise included. In
+our system the read noise is zero and we set $f_e = 0$, so the two extra terms drop out and
+$f_2 = (f_s\,l)^2$. Every how-to page that changes $f_e$ or $\mathrm{RN}$ changes exactly
+these terms.
 
 Here is an instance, after one hour.
 
@@ -183,7 +201,7 @@ print(f"S/N after 3600 s: {snr_by_hand(3600.0):.3f}")
 print(f"planet shot noise alone would give {np.sqrt(p * 3600.0):.2f}")
 ```
 
-If the planet's own shot noise were the only noise, the ratio after an hour would be almost three
+If the planet's own shot noise were the only noise, the ratio after an hour would be about two and a half
 times higher. The backgrounds, counted twice, are what hold it back.
 
 ## Solving for the time
@@ -221,6 +239,11 @@ print(f"residual lengthens it by {time_hand / no_residual - 1:.1%}")
 
 The residual costs very little here. A worse subtraction would move the ceiling toward the
 target, and the time would climb steeply.
+
+The time is for made-up curves on a made-up planet-and-sky system, not for a mission
+design, and it is not a yield claim. What carries over to a real calculation is the
+arithmetic: the same ledger and the same equation, with measured curves
+([the yippy how-to](../how-to/use_yippy_curves.md)) in place of ours.
 
 ## The library gives the same time
 
@@ -296,7 +319,7 @@ print(f"total variance {total:.1f} e^2 = signal^2 / 49: {(p * t) ** 2 / 49:.1f}"
 ```
 
 The exozodi and the backgrounds as a group carry most of the variance, and the planet's own
-shot noise is a small slice. Detector noise and the residual are negligible for this
+shot noise is about a sixth of it. Detector noise and the residual are negligible for this
 instrument, which is why the first thing to improve is the sky, not the detector.
 
 ## How the ratio grows, and where it stops

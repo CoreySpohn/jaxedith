@@ -1,7 +1,8 @@
 # jaxedith
 
 How long must a telescope stare at an Earth twin before the planet stands out? jaxedith
-answers with the analytic exposure-time calculators of AYO and pyEDITH, written in JAX so
+answers with the analytic exposure-time calculators of Altruistic Yield Optimization (AYO)
+and pyEDITH, the exposure-time calculator of the Habitable Worlds Observatory, written in JAX so
 that a calculation maps over thousands of targets, wavelengths or hypotheses with
 `jax.vmap`. It turns performance curves, a scene and a selected instrument into the
 count rates of a planet and of everything around it, as an `optixstuff.Rates` record, and
@@ -9,9 +10,9 @@ count rates of a planet and of everything around it, as an `optixstuff.Rates` re
 [skyscapes](https://skyscapes.readthedocs.io/en/latest/), and the curves from a
 coronagraph design measured by [yippy](https://yippy.readthedocs.io/en/latest/).
 
-The question in one number: an Earth twin at 10 pc, seen through a 6 m telescope in a
-100 nm band, delivers a few hundredths of a photon per second, against backgrounds that
-are several times brighter. The [first tutorial](tutorials/count_rates.md) computes that
+The question in one number: an Earth twin at 10 pc, seen through a 7.2 m telescope in a
+50 nm band, delivers about 0.04 photons per second, against backgrounds that are
+a few times brighter. The [first tutorial](tutorials/count_rates.md) computes that
 ledger by hand and with {func}`jaxedith.rates`, and the
 [second](tutorials/exposure_time.md) solves it for the time to a signal-to-noise ratio of 7
 and matches {func}`jaxedith.planet_exposure_time`.

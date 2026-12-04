@@ -1,5 +1,7 @@
 """The example system of the how-to pages, built exactly as in the first tutorial."""
 
+import logging
+from functools import lru_cache
 from types import SimpleNamespace
 
 import jax.numpy as jnp
@@ -12,10 +14,18 @@ from skyscapes import AYOZodi, Scene
 from skyscapes.disk import AYOExozodi
 from skyscapes.physical_model import LambertianPhysicalModel
 from skyscapes.scene import BlackbodyStar, Planet
+from yippy import fetch_yip, open_yip
 
-BAND = Band(500.0, 600.0)
+BAND = Band(525.0, 575.0)
 CORE_RADIUS_LOD = 0.7
-TIME_D = 0.0  # days from the scene epoch; the planet is at 5.2 lambda/D here
+TIME_D = 0.0  # days from the scene epoch; the planet is at 6.2 lambda/D here
+
+
+@lru_cache(maxsize=1)
+def eac1_pupil():
+    """The telescope pupil the public EAC1 yield input package was computed for."""
+    logging.getLogger("yippy").setLevel(logging.ERROR)
+    return open_yip(fetch_yip("eac1_aavc_2d")).prepare().pupil
 
 
 def toy_curves(frame, *, sky=0.5):
@@ -70,7 +80,8 @@ def build(**instrument_kwargs):
         disk=AYOExozodi(level_zodis=3.0),
         local_zodi=AYOZodi(),
     )
-    frame = Frame(550.0, 6.0, "circumscribed")
+    pupil = eac1_pupil()
+    frame = Frame(550.0, pupil.circumscribed_diameter_m, "circumscribed")
     curves = toy_curves(frame)
     detector = ox.Detector(
         pixel_scale_arcsec=0.01,
@@ -80,9 +91,7 @@ def build(**instrument_kwargs):
         clock_induced_charge_e_per_pixel_frame=1e-3,
     )
     observatory = ox.Observatory(
-        ox.Telescope(
-            ox.SimplePupil(circumscribed_diameter_m=6.0, collecting_area_m2=28.0)
-        ),
+        ox.Telescope(pupil),
         (
             ox.Instrument(
                 "imager",
