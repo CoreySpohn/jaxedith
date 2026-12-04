@@ -144,6 +144,22 @@ frame_time_s = float(jaxedith.photon_counting_frame_time(rates, system.detector)
 print(f"frame time by hand {frame_time_hand:.4f} s, library {frame_time_s:.4f} s")
 ```
 
+The frame time falls as the electron rate per pixel rises, so a brighter aperture is read faster.
+Here is the rule as a curve, with our aperture marked.
+
+```{code-cell} ipython3
+rate_grid = np.logspace(-3, 1, 100)  # electrons per second per pixel
+fig, ax = plt.subplots(figsize=(4.6, 2.6), layout="constrained")
+ax.plot(rate_grid, 1.0 / (6.73 * rate_grid), color=ep.style.neutral(0.5))
+ax.plot([r_pixel], [frame_time_hand], "o", color=plt.rcParams["text.color"], label="our aperture")
+ax.set_xscale("log")
+ax.set_yscale("log")
+ax.set_xlabel("electron rate per pixel (e/s)")
+ax.set_ylabel("frame time (s)")
+ax.legend()
+plt.show()
+```
+
 A few seconds per frame, because the aperture has a modest electron rate. The how-to on
 [choosing the frame time](../how-to/set_the_frame_time.md) covers other choices.
 
@@ -220,8 +236,41 @@ print(f"planet shot noise alone would give {np.sqrt(p * 3600.0):.2f}")
 ```
 
 If the planet's own shot noise were the only noise, the ratio after an hour would be about two and a half
-times higher. The backgrounds, counted twice, are what hold it back. Let's draw each term of the variance
-against time. The shot-noise terms are straight lines, and the residual climbs as the square of time.
+times higher. The backgrounds, counted twice, are what hold it back. Let's add the terms of the
+variance for that hour one at a time, the newest term solid and the earlier ones faded.
+
+```{code-cell} ipython3
+hour_s = 3600.0
+detector_var = m * n_pix * (dark + cic / frame_time_s) * hour_s
+steps_var = [
+    ("planet", p * hour_s),
+    ("star leakage", m * leak * hour_s),
+    ("local zodi", m * zodi * hour_s),
+    ("exozodi", m * exo * hour_s),
+    ("detector", detector_var),
+    ("residual", f2 * hour_s**2),
+]
+fig, ax = plt.subplots(figsize=(5.0, 2.8), layout="constrained")
+for row in range(len(steps_var)):
+    left = 0.0
+    for k, (name, value) in enumerate(steps_var[: row + 1]):
+        ax.barh(
+            [row],
+            [value],
+            left=left,
+            color=styles[name]["color"],
+            alpha=1.0 if k == row else 0.35,
+        )
+        left += value
+ax.set_yticks(range(len(steps_var)), [f"+ {name}" if i else name for i, (name, _) in enumerate(steps_var)])
+ax.invert_yaxis()
+ax.set_xlabel(r"variance after one hour (e$^2$)")
+plt.show()
+```
+
+Let's draw each term of the variance against time. The shot-noise terms are straight lines, and the
+residual climbs as the square of time. The planet, star leakage and local zodi lines nearly coincide
+because their rates are within about 15 percent of one another.
 
 ```{code-cell} ipython3
 grid_s = np.logspace(2, 6.5, 100)
@@ -296,6 +345,20 @@ ax.plot(grid_s / 3600.0, snr_by_hand(grid_s), label="with the residual")
 ax.axhline(target, color=ep.style.neutral(0.4), lw=1.0)
 ax.plot([no_residual / 3600.0], [target], "o", color=ep.style.neutral(0.5))
 ax.plot([time_hand / 3600.0], [target], "o", color=plt.rcParams["text.color"])
+ax.annotate(
+    f"{no_residual / 3600.0:.2f} h without",
+    (no_residual / 3600.0, target),
+    xytext=(0.5, 0.28),
+    textcoords="axes fraction",
+    arrowprops={"arrowstyle": "-", "color": ep.style.neutral(0.5)},
+)
+ax.annotate(
+    f"{time_hand / 3600.0:.2f} h with",
+    (time_hand / 3600.0, target),
+    xytext=(0.5, 0.12),
+    textcoords="axes fraction",
+    arrowprops={"arrowstyle": "-", "color": ep.style.neutral(0.5)},
+)
 ax.set_xscale("log")
 ax.set_yscale("log")
 ax.set_xlabel("exposure time (hours)")
@@ -409,7 +472,9 @@ steps = [
     ("plus residual", snr_by_hand(times_s)),
 ]
 fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.6), sharey=True, layout="constrained")
-for ax, (title, values) in zip(axes, steps):
+for i, (ax, (title, values)) in enumerate(zip(axes, steps)):
+    for _, earlier in steps[:i]:
+        ax.plot(times_s / 3600.0, earlier, color=ep.style.neutral(0.75), lw=1.0)
     ax.plot(times_s / 3600.0, values)
     ax.axhline(target, color=ep.style.neutral(0.4), lw=1.0)
     ax.set_xscale("log")

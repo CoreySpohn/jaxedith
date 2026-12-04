@@ -183,6 +183,21 @@ area_m2 = float(pupil.collecting_area_m2)
 print(f"A * T = {gain_m2:.2f} m^2 = {area_m2:.2f} * 0.4 = {area_m2 * 0.4:.2f} m^2")
 ```
 
+Here is the chain from the circle around the aperture to the collecting power, one area per step.
+
+```{code-cell} ipython3
+circle_m2 = np.pi * (pupil.circumscribed_diameter_m / 2.0) ** 2
+chain = {
+    "circle around the aperture": circle_m2,
+    "collecting area $A$": area_m2,
+    "collecting power $A\\,T$": gain_m2,
+}
+fig, ax = plt.subplots(figsize=(5.0, 1.9), layout="constrained")
+ax.barh(list(chain)[::-1], list(chain.values())[::-1], color=ep.style.neutral(0.6))
+ax.set_xlabel(r"area (m$^2$)")
+plt.show()
+```
+
 ## One band and one wavelength node
 
 The band is 525 to 575 nm, 50 nm wide at 550 nm. A rate per nanometre is a function of wavelength, and the
@@ -217,7 +232,33 @@ print(f"planet / star            {planet_flux / star_flux:.3e}")
 print(f"scene.contrasts at 550nm {float(scene.contrasts(550.0, time_d)[0, 0]):.3e}")
 ```
 
-Let's put the two flux densities side by side on a logarithmic axis.
+The band rate is the rate per nanometre times the weight, so it is an area: the strip below
+the star's spectrum between 525 and 575 nm. Let's draw the strip the one node stands for, on
+the star's spectrum read at twenty narrow bands.
+
+```{code-cell} ipython3
+edges_nm = np.linspace(450.0, 650.0, 21)
+fine = Quadrature.build(
+    [Band(lo, hi) for lo, hi in zip(edges_nm[:-1], edges_nm[1:])], order=1
+)
+fine_sources = scene.sources(fine, Resolution.build(fine, *scene.spectral_tables()), time_d)
+fig, ax = plt.subplots(figsize=(4.6, 2.6), layout="constrained")
+ax.plot(
+    np.asarray(fine.nodes_nm)[:, 0],
+    np.asarray(fine_sources.star)[:, 0, 0] * 1e-6,
+    color=ep.style.neutral(0.5),
+)
+ax.bar(
+    [550.0], [star_flux * 1e-6], width=width_nm, alpha=0.4, color=ep.style.SourceStyles(["planet", "star"])["star"]["color"]
+)
+ax.set_ylim(bottom=0)
+ax.set_xlabel("wavelength (nm)")
+ax.set_ylabel("star flux density\n" r"($10^6$ photons/s/m$^2$/nm)")
+plt.show()
+```
+
+Let's put the two flux densities side by side on a logarithmic axis, in photons per second per square
+metre per nanometre. The bars differ by about ten orders of magnitude.
 
 ```{code-cell} ipython3
 fig, ax = plt.subplots(figsize=(4.4, 1.6), layout="constrained")
@@ -372,20 +413,41 @@ terms = ["planet", "star leakage", "local zodi", "exozodi"]
 styles = ep.style.SourceStyles(["planet", "star leakage", "local zodi", "exozodi"])
 
 
-def draw_ledger(filled, xmax=0.1):
-    """Bars for the terms in `filled` (a dict of rates); the rest stay empty."""
+def draw_ledger(filled, new=None, hand=None, xmax=0.1):
+    """Bars for the terms in `filled` (a dict of rates); the rest stay empty.
+
+    The term named `new` is drawn solid and the older ones faded. `hand` draws
+    hollow bars over the filled ones for comparison.
+    """
     fig, ax = plt.subplots(figsize=(5.0, 2.0), layout="constrained")
+    rows = terms[::-1]
     ax.barh(
-        terms[::-1],
-        [filled.get(n, 0.0) for n in terms[::-1]],
-        color=[styles[n]["color"] for n in terms[::-1]],
+        rows,
+        [filled.get(n, 0.0) for n in rows],
+        color=[styles[n]["color"] for n in rows],
+        alpha=1.0 if new is None else 0.35,
     )
+    if new is not None:
+        ax.barh(
+            [new],
+            [filled[new]],
+            color=styles[new]["color"],
+        )
+    if hand is not None:
+        ax.barh(
+            rows,
+            [hand[n] for n in rows],
+            color="none",
+            edgecolor=plt.rcParams["text.color"],
+            linewidth=1.2,
+            height=0.5,
+        )
     ax.set_xlim(0, xmax)
     ax.set_xlabel("count rate in the aperture (photons/s)")
     plt.show()
 
 
-draw_ledger({"planet": planet_rate})
+draw_ledger({"planet": planet_rate}, new="planet")
 ```
 
 ## Star leakage
@@ -407,7 +469,7 @@ print(f"leakage / planet = {leak_rate / planet_rate:.3f}")
 Here is the ledger with the leakage added.
 
 ```{code-cell} ipython3
-draw_ledger({"planet": planet_rate, "star leakage": leak_rate})
+draw_ledger({"planet": planet_rate, "star leakage": leak_rate}, new="star leakage")
 ```
 
 The leakage is a little over half the planet's rate. The raw contrast of $10^{-10}$ says
@@ -449,7 +511,8 @@ print(f"local zodi {zodi_rate:.4f} photons/s")
 print(f"exozodi    {exozodi_rate:.4f} photons/s")
 ```
 
-Let's add both to the ledger.
+Let's add both to the ledger; the exozodi is the one just computed and the local zodi is faded
+with the older terms.
 
 ```{code-cell} ipython3
 draw_ledger(
@@ -458,7 +521,8 @@ draw_ledger(
         "star leakage": leak_rate,
         "local zodi": zodi_rate,
         "exozodi": exozodi_rate,
-    }
+    },
+    new="exozodi",
 )
 ```
 
@@ -547,8 +611,18 @@ library_rates = {
     name: float(getattr(rates, key)[0, 0]) * width_nm
     for name, key in zip(terms, ("planet", "star_leakage", "local_zodi", "exozodi"))
 }
-draw_ledger(library_rates)
+draw_ledger(
+    library_rates,
+    hand={
+        "planet": planet_rate,
+        "star leakage": leak_rate,
+        "local zodi": zodi_rate,
+        "exozodi": exozodi_rate,
+    },
+)
 ```
+
+The filled bars are the library's rates and the outlines are our hand calculations. They coincide.
 
 The planet only stands out after its own shot noise is compared with the noise of the
 rest, which is the next tutorial.
