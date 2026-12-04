@@ -150,8 +150,8 @@ rises, then flattens as the throughput saturates and the backgrounds stop changi
 solid line marks the edge of the supported array, beyond which the time is NaN. The dotted
 line is the inner working angle recorded in the curves. It is a label and has no effect:
 the curves return a finite time inside it, because the toy throughput is small there but
-not zero. A real design's throughput is nearly zero inside its inner working angle, and the
-time there grows without bound for that reason. In the right panel the time falls steeply
+not zero. The inner working angle is the separation where the throughput reaches half its maximum, so a
+real design's throughput keeps falling inside it, and the time there grows steeply for that reason. In the right panel the time falls steeply
 as the planet brightens, and it grows without bound toward the line: below that contrast the
 planet's S/N ceiling falls below 7, and no exposure reaches the target. Fainter planets are
 not hard to see with this subtraction, they are impossible to see.

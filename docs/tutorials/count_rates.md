@@ -141,7 +141,8 @@ pixel per second, `CIC` the clock-induced charge in electrons per pixel per fram
 the read noise in electrons per pixel per frame, zero for the photon-counting detector we
 model. `survival` is the fraction of a photon-counting frame's real events that the
 thresholding keeps, and `F2` is the excess-noise factor that the counting removes; we
-come back to both when the frame time matters.
+come back to both when the frame time matters. This `F2` belongs to the detector and is not the
+residual fraction $f_2$ of the speckle subtraction that appears in the exposure-time equation.
 
 The pieces of the call are
 
@@ -233,6 +234,8 @@ separation_lod = np.linspace(0.0, 20.0, 81)
 throughput = 0.3 * (1.0 - np.exp(-((separation_lod / 2.5) ** 2)))
 core_area = np.full_like(separation_lod, np.pi * 0.7**2)
 raw_contrast = np.full_like(separation_lod, 1e-10)
+# the inner working angle: where the throughput first reaches half its maximum
+iwa_lod = float(np.interp(throughput.max() / 2, throughput, separation_lod))
 density = raw_contrast * throughput / core_area  # leakage per (lambda/D)^2
 sky = ox.SampledProfile(
     separation_lod,
@@ -250,7 +253,7 @@ curves = ox.PerformanceCurves(
     density * core_area,  # leakage fraction: the star's light that lands in the aperture
     density,  # leakage density rho(s)
     raw_contrast,  # star's light per unit throughput, before tau is applied
-    1.5,  # inner working angle in lambda/D, recorded only (see below)
+    iwa_lod,  # inner working angle in lambda/D, recorded only (see below)
     15.0,  # half-width of the array the curves were measured on
     throughput_variance=throughput,
     core_area_variance_lod2=core_area,
@@ -266,11 +269,10 @@ print(f"planet separation: {separation:.2f} lambda/D")
 
 Everything in `curves` that is not a curve is bookkeeping: the variance fields repeat the
 means, because these are ideal curves, and `data_extent_lod` says how far the measurement
-reaches. The inner working angle, the smallest separation a coronagraph design is meant to
-serve, is recorded in the record and is a label only: jaxedith does not refuse or cut a read
-inside it. The curves decide what happens there, since a real throughput is small near the
-star and the exposure time grows accordingly. Our toy curves give a finite time even at
-$1\ \lambda/D$, which a real design would not. Let's look at the curves with the planet's separation marked.
+reaches. The inner working angle follows yippy's definition: the first separation where the throughput
+reaches half of its maximum, which for these toy curves is where the code above finds it. It is recorded in the
+record and is a label only: jaxedith does not refuse or cut a read inside it. The curves decide what happens
+there, since the throughput falls toward the star and the exposure time grows accordingly. Let's look at the curves with the planet's separation marked.
 
 ```{code-cell} ipython3
 fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.5), layout="constrained")

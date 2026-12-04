@@ -34,6 +34,8 @@ def toy_curves(frame, *, sky=0.5):
     throughput = 0.3 * (1.0 - np.exp(-((separation / 2.5) ** 2)))
     core_area = np.full_like(separation, np.pi * CORE_RADIUS_LOD**2)
     raw_contrast = np.full_like(separation, 1e-10)
+    # the inner working angle is where the throughput first reaches half its maximum
+    iwa_lod = float(np.interp(throughput.max() / 2, throughput, separation))
     density = raw_contrast * throughput / core_area
     sky_profile = ox.SampledProfile(
         separation,
@@ -51,7 +53,7 @@ def toy_curves(frame, *, sky=0.5):
         density * core_area,
         density,
         raw_contrast,
-        1.5,
+        iwa_lod,
         15.0,
         throughput_variance=throughput,
         core_area_variance_lod2=core_area,

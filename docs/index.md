@@ -10,7 +10,8 @@ count rates of a planet and of everything around it, as an `optixstuff.Rates` re
 [skyscapes](https://skyscapes.readthedocs.io/en/latest/), and the curves from a
 coronagraph design measured by [yippy](https://yippy.readthedocs.io/en/latest/).
 
-The question in one number: an Earth twin at 10 pc, seen through a 7.2 m telescope in a
+The question in one number, for the system the tutorials share (it includes an exozodi of 3 zodis, a toy
+leakage curve and a single-pixel detector): an Earth twin at 10 pc, seen through a 7.2 m telescope in a
 50 nm band, delivers about 0.04 photons per second, against backgrounds that are
 a few times brighter. The [first tutorial](tutorials/count_rates.md) computes that
 ledger by hand and with {func}`jaxedith.rates`, and the

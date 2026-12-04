@@ -268,6 +268,13 @@ snr_back = ox.snr(
 print(f"S/N at that time: {float(snr_back[0]):.4f}")
 ```
 
+The [coronagraphoto tutorial](https://coronagraphoto.readthedocs.io/en/latest/tutorials/count_rates_and_exposure_time.html) solves the same
+equation for a real coronagraph and finds a shorter time. The main reason is this page's exozodi, which is
+the largest background here and absent there. The toy leakage curve, larger than the real design's, comes next.
+The other differences are smaller: the planet is at day 0 here, at a larger separation than the day 40.6 used
+there; the frame time is a photon-counting choice here and a fixed 100 s there; and image pixels
+weighted by squared aperture fractions give a smaller variance than the ideal aperture used here.
+
 The calculation so far has one planet, a contrast read from the scene and a fixed set of
 steps, so jaxedith offers it as one call. {func}`jaxedith.planet_exposure_time` takes
 the inputs of {func}`jaxedith.rates` plus a planet-to-star contrast, composes `rates` with

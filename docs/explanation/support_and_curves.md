@@ -9,7 +9,7 @@ mystnb:
 
 # Where the curves can be read
 
-Performance curves are measured on a finite array, along one radial cut, for one telescope
+Performance curves are tabulated against one radial separation, on a finite array, for one telescope
 and one star. A planet outside what was measured has no trustworthy rate, and a calculator that
 extrapolates would invent a number. This page says what jaxedith reads, what it refuses, and
 how each refusal shows up in the result.
@@ -26,11 +26,12 @@ matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
 
 ## One radial cut
 
-A record is one cut of the coronagraph's response, measured along the $+x$ axis of the
-coronagraph frame and tabulated against the separation $s$ in $\lambda/D$. Azimuthal
-structure is not carried: the curves for a rotationally symmetric design hold at every
-position angle, and the curves of a design that is not symmetric are an average or a single
-cut. The [yippy how-to](../how-to/use_yippy_curves.md) says how the two kinds of product
+A record is one radial profile of the coronagraph's response, tabulated against the separation $s$
+in $\lambda/D$. Azimuthal structure is not carried. The curves of a rotationally symmetric design
+hold at every position angle. For a two-dimensional product, `coro.curves(rule)` averages the leakage over
+position angle by default (the `aperture_ring_mean` leakage rule), and a single cut along the $+x$ axis of the
+coronagraph frame comes only from asking for `leakage_rule="aperture_mean"`, which is also the default for a
+one-dimensional product. The [yippy how-to](../how-to/use_yippy_curves.md) says how the two kinds of product
 differ.
 
 The aperture is fixed in angle within a band. The curves are read at the band-centre
@@ -157,7 +158,8 @@ aborts a jitted call, so check the diameter on the host first. A record of one p
 unknown diameter is read for any star without a check.
 
 The leakage rule chosen when the curves are requested sets whether the density is the
-aperture mean along $+x$ or the mean over the azimuthal ring. They differ for a design that is
+aperture mean along $+x$ (`aperture_mean`) or the mean over the azimuthal ring
+(`aperture_ring_mean`, the default for a two-dimensional product). They differ for a design that is
 not symmetric.
 
 The curves must be measured for the telescope's diameter and the star's angular diameter.

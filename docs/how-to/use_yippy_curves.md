@@ -42,7 +42,7 @@ measured for.
 
 A one-dimensional product is rotationally symmetric, so its curves hold at every position
 angle. A two-dimensional product is not, and its curves are the leakage averaged over
-position angle by default, not the leakage at a planet's own angle. For that, read the
+position angle by default (the `aperture_ring_mean` rule; `leakage_rule="aperture_mean"` asks for the +x cut instead), not the leakage at a planet's own angle. For that, read the
 images: [coronagraphoto](https://coronagraphoto.readthedocs.io/en/latest/) renders the
 leakage at the planet's position and sums it in the same aperture. The two routes meet at
 the same {class}`optixstuff.Rates` record, and optixstuff's page on
