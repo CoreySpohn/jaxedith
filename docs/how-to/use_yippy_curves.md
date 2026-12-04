@@ -1,3 +1,12 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+  display_name: Python 3
+mystnb:
+  execution_mode: force
+---
+
 # Use curves measured for a real coronagraph
 
 The tutorials use made-up analytic curves so that every number can be traced, and their
@@ -12,10 +21,24 @@ The example uses the public EAC1 design, an actively corrected vortex coronagrap
 telescope pupil and nothing else of it, so their numbers and the numbers from the real
 curves differ.
 
-```python notest
-import optixstuff as ox
+```{code-cell} ipython3
+:tags: [remove-cell]
+import logging
+
+import matplotlib
+
+matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
+logging.getLogger("yippy").setLevel(logging.ERROR)
+```
+
+```{code-cell} ipython3
+import hwostyle
+import matplotlib.pyplot as plt
+import numpy as np
 from optixstuff.apertures import Circular
 from yippy import fetch_yip, open_yip
+
+hwostyle.use("light")
 
 rule = Circular(0.7)  # aperture radius in lambda/D
 coronagraph = open_yip(fetch_yip("eac1_aavc_2d")).prepare(rules=(rule,))
@@ -27,6 +50,30 @@ leakage density and the sky transmission against separation in $\lambda/D$. Ever
 in the call is as in the tutorial. The hardware comes from your own
 {class}`optixstuff.Observatory`, built with the same telescope pupil the curves were
 measured for.
+
+Let's draw two of them for a point-like star, next to the made-up curves of the tutorials.
+
+```{code-cell} ipython3
+from example_system import build
+
+toy = build().curves
+fig, (left, right) = plt.subplots(1, 2, figsize=(7.0, 2.6), layout="constrained")
+for curve, label in ((toy, "tutorial curves"), (curves, "EAC1 design")):
+    separation = np.asarray(curve.separation_lod)
+    density = np.asarray(curve.leakage_density_lod2)
+    density = density if density.ndim == 1 else density[0]  # first stellar diameter, a point
+    left.plot(separation, np.asarray(curve.throughput), label=label)
+    right.plot(separation, density, label=label)
+left.set_ylabel(r"throughput $\tau$")
+right.set_ylabel(r"leakage density $\rho$ (per $(\lambda/D)^2$)")
+right.set_yscale("log")
+right.set_ylim(1e-13, 1e-10)
+for ax in (left, right):
+    ax.set_xlabel(r"separation ($\lambda/D$)")
+    ax.set_xlim(0, 20)
+left.legend()
+plt.show()
+```
 
 ## What has to match
 

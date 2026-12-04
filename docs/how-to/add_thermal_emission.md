@@ -15,8 +15,19 @@ instrument of the tutorials has no warm emission, so its `thermal` term is zero.
 gives the instrument a {class}`optixstuff.WarmEmission` and checks the term by hand.
 
 ```{code-cell} ipython3
+:tags: [remove-cell]
+import matplotlib
+
+matplotlib.rcParams["font.sans-serif"] += ["DejaVu Sans"]
+```
+
+```{code-cell} ipython3
+import eyepiece as ep
+import hwostyle
 import jax
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
+import numpy as np
 import optixstuff as ox
 from example_system import build
 from hwoutils.constants import arcsec2rad, c, h, k_B
@@ -24,6 +35,7 @@ from hwoutils.constants import arcsec2rad, c, h, k_B
 import jaxedith
 
 jax.config.update("jax_enable_x64", True)
+hwostyle.use("light")
 ```
 
 ## Describe the warm surfaces
@@ -95,6 +107,36 @@ visible = {
     for name in ("planet", "star_leakage", "local_zodi", "exozodi")
 }
 print({name: round(value, 4) for name, value in visible.items()}, "photons/s, visible")
+```
+
+Let's draw the thermal term across the near and thermal infrared, against the four terms the
+visible ledger holds.
+
+```{code-cell} ipython3
+styles = ep.style.SourceStyles(
+    ["planet", "star leakage", "local zodi", "exozodi", "detector", "residual", "thermal"]
+)
+scan_nm = np.linspace(500.0, 5000.0, 60)
+scan = np.array(
+    [
+        float(system.selected.thermal_photon_rate_per_sr(jnp.array([w]))[0])
+        * core
+        * (system.frame.lod_to_arcsec(w) * arcsec2rad) ** 2
+        * width_nm
+        for w in scan_nm
+    ]
+)
+fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
+ax.plot(scan_nm / 1000.0, scan, color=plt.rcParams["text.color"], label="thermal")
+for name, value in visible.items():
+    label = name.replace("_", " ")
+    ax.axhline(value, color=styles[label]["color"], ls="--", lw=1.0, label=label)
+ax.set_yscale("log")
+ax.set_ylim(1e-8, 1e8)
+ax.set_xlabel("wavelength (micron)")
+ax.set_ylabel("rate in the aperture (photons/s)")
+fig.legend(loc="outside right center", fontsize="small")
+plt.show()
 ```
 
 The two columns agree at every wavelength, and the term rises by many orders of magnitude
