@@ -830,7 +830,8 @@ def photon_counting_frame_time(
         detector: Frame-plan detector whose yield converts photon rates to electrons.
 
     Returns:
-        Frame time in seconds per band, shape ``(W, *batch)``.
+        Frame time in seconds per band, shape ``(W, *batch)``; NaN for a trial
+        whose status word, after the detector's yield, is nonzero.
     """
     if rates.n_pix is None:
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
@@ -879,4 +880,5 @@ def _trial_frame_time(rates, detector):
     pixels = electrons.n_pix
     pixels = pixels.reshape(pixels.shape + (1,) * (total.ndim - pixels.ndim))
     per_pixel = total / pixels
-    return 1.0 / (_OCCUPANCY_DIVISOR * per_pixel)
+    frame_time = 1.0 / (_OCCUPANCY_DIVISOR * per_pixel)
+    return jnp.where(electrons.status == 0, frame_time, jnp.nan)

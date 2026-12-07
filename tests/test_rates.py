@@ -1931,8 +1931,11 @@ def test_batched_rates_reach_the_detector_one_trial_at_a_time():
 def test_photon_counting_frame_time_maps_a_batched_record_over_its_trials():
     """Fails if a scene read gives a different frame time than its scalar reads.
 
+    Also fails if a trial with a nonzero status word gets a finite frame time:
+    its rates are not usable, so its cadence is NaN in every band.
+
     Basis: the same arithmetic per trial, so ``ulps(8, x)``. The record is a
-    ``scene_rates`` batch in photons.
+    ``scene_rates`` batch in photons, with one lane flagged.
     """
     scene = _target_scene(0)
     quadrature = _quadrature((BAND, Band(600.0, 700.0)))
@@ -1944,11 +1947,16 @@ def test_photon_counting_frame_time_maps_a_batched_record_over_its_trials():
         jnp.linspace(0.0, 730.0, 3),
         resolution=_resolution(scene, quadrature),
     )
+    word = jnp.zeros(record.batch_shape, dtype=jnp.int32).at[0, 1].set(4)
+    record = eqx.tree_at(lambda r: (r.status, r.variance.status), record, (word, word))
     detector = _instrument().detector
     frame = jaxedith.photon_counting_frame_time(record, detector)
     assert frame.shape == (2, *record.batch_shape)
     want = _per_trial(
         lambda trial: jaxedith.photon_counting_frame_time(trial, detector), record
+    )
+    np.testing.assert_array_equal(
+        jnp.isnan(frame), jnp.broadcast_to(word != 0, frame.shape)
     )
     np.testing.assert_allclose(
         frame, want, rtol=float(ulps(8, jnp.ones((), frame.dtype))), atol=0
