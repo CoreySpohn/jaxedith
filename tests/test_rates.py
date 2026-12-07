@@ -1812,6 +1812,23 @@ def _target_scene(k):
 # (float32) and 68 (float64), exposure time 125 and 140. XLA fuses and contracts
 # multiply-adds in the compiled program; no sum is reordered. Each bound is about
 # four times the largest observed.
+def _per_trial(fn, record):
+    """Map ``fn`` over the trailing batch axes of a batched ``Rates``.
+
+    A ``Rates`` is one trial with a scalar status word, so detector methods
+    that rebuild one run inside the map, as ``scene_rates`` itself does.
+    """
+    axes = jax.tree.map(lambda _: -1, record)
+    for where in (
+        lambda r: (r.quadrature, r.field_sources),
+        lambda r: (r.variance.quadrature, r.variance.field_sources),
+    ):
+        axes = eqx.tree_at(where, axes, (None, None), is_leaf=lambda x: x is None)
+    for _ in record.status.shape:
+        fn = jax.vmap(fn, in_axes=(axes,), out_axes=-1)
+    return fn(record)
+
+
 _COMPILED_ULPS = 256
 _COMPILED_ULPS_TIME = 512
 
@@ -1857,17 +1874,22 @@ def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
                 )
             np.testing.assert_array_equal(record.supported, expected.supported)
         times_s = [
-            ox.exposure_time(
-                instrument.detector.electrons(read),
-                instrument.detector,
-                7.0,
-                frame_time_s=1000.0,
-                post_processing=ox.PostProcessing(
-                    speckle_residual_fraction=0.0,
-                    exozodi_residual_fraction=0.0,
-                    background_variance_factor=1.0,
+            _per_trial(
+                lambda trial: (
+                    ox.exposure_time(
+                        instrument.detector.electrons(trial),
+                        instrument.detector,
+                        7.0,
+                        frame_time_s=1000.0,
+                        post_processing=ox.PostProcessing(
+                            speckle_residual_fraction=0.0,
+                            exozodi_residual_fraction=0.0,
+                            background_variance_factor=1.0,
+                        ),
+                    ).time_s
                 ),
-            ).time_s
+                read,
+            )
             for read in (got, want)
         ]
         np.testing.assert_allclose(
@@ -1877,6 +1899,60 @@ def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
             atol=0,
             equal_nan=True,
         )
+
+
+def test_batched_rates_reach_the_detector_one_trial_at_a_time():
+    """Fails if a batched record is rebuilt with a batched status word.
+
+    Basis: exact bit words. One lane of a (planets, times) batch carries an
+    upstream status bit; mapped over the batch, the detector returns that bit
+    in that lane only, and handed the whole batch it refuses it.
+    """
+    scene = _target_scene(0)
+    quadrature = _quadrature((BAND, Band(600.0, 700.0)))
+    record = jaxedith.scene_rates(
+        _curves(),
+        scene,
+        _instrument(),
+        quadrature,
+        jnp.linspace(0.0, 730.0, 3),
+        resolution=_resolution(scene, quadrature),
+    )
+    detector = _instrument().detector
+    batch = record.status.shape
+    word = jnp.zeros(batch, dtype=jnp.int32).at[0, 1].set(4)
+    flagged = eqx.tree_at(lambda r: (r.status, r.variance.status), record, (word, word))
+    with pytest.raises(ValueError, match="scalar trial word"):
+        detector.electrons(flagged)
+    status = _per_trial(lambda trial: detector.electrons(trial).status, flagged)
+    np.testing.assert_array_equal(status, word)
+
+
+def test_photon_counting_frame_time_maps_a_batched_record_over_its_trials():
+    """Fails if a scene read gives a different frame time than its scalar reads.
+
+    Basis: the same arithmetic per trial, so ``ulps(8, x)``. The record is a
+    ``scene_rates`` batch in photons.
+    """
+    scene = _target_scene(0)
+    quadrature = _quadrature((BAND, Band(600.0, 700.0)))
+    record = jaxedith.scene_rates(
+        _curves(),
+        scene,
+        _instrument(),
+        quadrature,
+        jnp.linspace(0.0, 730.0, 3),
+        resolution=_resolution(scene, quadrature),
+    )
+    detector = _instrument().detector
+    frame = jaxedith.photon_counting_frame_time(record, detector)
+    assert frame.shape == (2, *record.status.shape)
+    want = _per_trial(
+        lambda trial: jaxedith.photon_counting_frame_time(trial, detector), record
+    )
+    np.testing.assert_allclose(
+        frame, want, rtol=float(ulps(8, jnp.ones((), frame.dtype))), atol=0
+    )
 
 
 _READ_NAMES = ("planet", "star_leakage", "local_zodi", "exozodi")
