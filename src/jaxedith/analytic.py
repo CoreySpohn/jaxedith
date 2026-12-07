@@ -799,7 +799,16 @@ def planet_snr(
     )
 
 
-def photon_counting_frame_time(rates: ox.Rates, detector: ox.AbstractDetector) -> Array:
+def photon_counting_frame_time(
+    rates: ox.Rates,
+    detector: (
+        ox.IdealDetector
+        | ox.PoissonDetector
+        | ox.Detector
+        | ox.GaussianDetector
+        | ox.EMCCDDetector
+    ),
+) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
 
     The frame time at which a photon-counting EMCCD sees a mean of 1/6.73
@@ -817,7 +826,7 @@ def photon_counting_frame_time(rates: ox.Rates, detector: ox.AbstractDetector) -
         rates: Aperture rates of one or more apertures, in photons/s/nm,
             electrons/s/nm or electrons/s, with ``n_pix`` set. A pixel count
             can be scalar, per band, or supplied for each aperture.
-        detector: Detector whose yield converts photon rates to electrons.
+        detector: Frame-plan detector whose yield converts photon rates to electrons.
 
     Returns:
         Frame time in seconds per band, shape ``(W, *batch)``.
