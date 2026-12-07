@@ -834,7 +834,7 @@ def photon_counting_frame_time(
     """
     if rates.n_pix is None:
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
-    batch = rates.status.shape
+    batch = rates.batch_shape
     if not batch:
         return _trial_frame_time(rates, detector)
     # A Rates is one trial with a scalar status word, so the detector methods

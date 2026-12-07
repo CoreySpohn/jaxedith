@@ -1824,7 +1824,7 @@ def _per_trial(fn, record):
         lambda r: (r.variance.quadrature, r.variance.field_sources),
     ):
         axes = eqx.tree_at(where, axes, (None, None), is_leaf=lambda x: x is None)
-    for _ in record.status.shape:
+    for _ in record.batch_shape:
         fn = jax.vmap(fn, in_axes=(axes,), out_axes=-1)
     return fn(record)
 
@@ -1919,7 +1919,7 @@ def test_batched_rates_reach_the_detector_one_trial_at_a_time():
         resolution=_resolution(scene, quadrature),
     )
     detector = _instrument().detector
-    batch = record.status.shape
+    batch = record.batch_shape
     word = jnp.zeros(batch, dtype=jnp.int32).at[0, 1].set(4)
     flagged = eqx.tree_at(lambda r: (r.status, r.variance.status), record, (word, word))
     with pytest.raises(ValueError, match="scalar trial word"):
@@ -1946,7 +1946,7 @@ def test_photon_counting_frame_time_maps_a_batched_record_over_its_trials():
     )
     detector = _instrument().detector
     frame = jaxedith.photon_counting_frame_time(record, detector)
-    assert frame.shape == (2, *record.status.shape)
+    assert frame.shape == (2, *record.batch_shape)
     want = _per_trial(
         lambda trial: jaxedith.photon_counting_frame_time(trial, detector), record
     )
