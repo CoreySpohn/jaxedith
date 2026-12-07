@@ -16,7 +16,7 @@ light of field point sources or field galaxies, so a scene that carries any
 import os
 import sys
 from functools import partial
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import equinox as eqx
 import jax
@@ -690,6 +690,7 @@ def planet_exposure_time(
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    unverified: Literal["reject", "allow"] = "reject",
 ) -> ox.ExposureTime:
     """Return the live time reaching ``target_snr`` for one planet.
 
@@ -697,9 +698,9 @@ def planet_exposure_time(
     at ``east_arcsec``, ``north_arcsec`` with ``contrast``; the scene's other
     planets are not read (:func:`scene_rates` reads all of them). It is
     ``optixstuff.exposure_time(rates(...), selected.detector, target_snr,
-    frame_time_s=frame_time_s, post_processing=post_processing)`` and does no
-    arithmetic of its own; see those functions for every argument and for the
-    meaning of ``valid``.
+    frame_time_s=frame_time_s, post_processing=post_processing,
+    unverified=unverified)`` and does no arithmetic of its own; see those
+    functions for every argument and for the meaning of ``valid``.
 
     Args:
         sources: As in :func:`rates`.
@@ -714,11 +715,13 @@ def planet_exposure_time(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
+            static, passed to ``optixstuff.exposure_time``.
 
     Returns:
         Continuous live seconds per band, shape ``(W,)``, with NaN and
-        ``valid`` False where the target cannot be reached or the read is not
-        ``Rates.supported``.
+        ``valid`` False where the target cannot be reached, the read is not
+        ``Rates.supported``, or the status word is not admitted.
     """
     record = _rates(
         sources,
@@ -737,6 +740,7 @@ def planet_exposure_time(
         target_snr,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        unverified=unverified,
     )
 
 
@@ -753,14 +757,15 @@ def planet_snr(
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return one planet's S/N per band after ``time_s`` live seconds.
 
     The planet is the one at ``east_arcsec``, ``north_arcsec`` with
     ``contrast``; the scene's other planets are not read. It is
     ``optixstuff.snr(rates(...), selected.detector, time_s,
-    frame_time_s=frame_time_s, post_processing=post_processing)`` and does no
-    arithmetic of its own.
+    frame_time_s=frame_time_s, post_processing=post_processing,
+    unverified=unverified)`` and does no arithmetic of its own.
 
     Args:
         sources: As in :func:`rates`.
@@ -775,10 +780,12 @@ def planet_snr(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
+            static, passed to ``optixstuff.snr``.
 
     Returns:
         S/N per band, shape ``(W,)``, NaN where the read is not
-        ``Rates.supported``.
+        ``Rates.supported`` or the status word is not admitted.
     """
     record = _rates(
         sources,
@@ -797,6 +804,7 @@ def planet_snr(
         time_s,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        unverified=unverified,
     )
 
 
@@ -808,7 +816,10 @@ def photon_counting_frame_time(
         | ox.Detector
         | ox.GaussianDetector
         | ox.EMCCDDetector
+        | ox.SelectedInstrument
     ),
+    *,
+    unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
 
@@ -823,21 +834,40 @@ def photon_counting_frame_time(
     take a frame time that is a scalar or ``(W,)``, so a cadence per planet is a
     ``jax.vmap`` of the calculator over the batch axes.
 
+    With a selected instrument the electrons pass through its
+    ``detector_frame``, which applies the installed pixel records and pixel
+    response and merges their words; raw electrons are refused when a pixel
+    response is installed, as ``optixstuff.exposure_time`` refuses them. The
+    frame time drops the status word, so the policy is applied here
+    (``optixstuff.status_ok``): a fatal bit gives NaN under either policy, an
+    unverified bit gives NaN under ``"reject"`` and the cadence of the model
+    under ``"allow"``.
+
     Args:
         rates: Aperture rates of one or more apertures, in photons/s/nm,
             electrons/s/nm or electrons/s, with ``n_pix`` set. A pixel count
             can be scalar, per band, or supplied for each aperture.
-        detector: Frame-plan detector whose yield converts photon rates to electrons.
+        detector: Frame-plan detector whose yield converts photon rates to
+            electrons, or a selected instrument holding one.
+        unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
+            static.
 
     Returns:
         Frame time in seconds per band, shape ``(W, *batch)``; NaN for a trial
-        whose status word, after the detector's yield, is nonzero.
+        whose status word, after the detector's yield and frame, is not
+        admitted by ``unverified``.
+
+    Raises:
+        ValueError: If ``rates`` has no ``n_pix``, ``unverified`` is neither
+            ``"reject"`` nor ``"allow"``, or a pixel response is installed and
+            the electrons are raw.
     """
+    ox.status_ok(0, unverified=unverified)
     if rates.n_pix is None:
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
     batch = rates.batch_shape
     if not batch:
-        return _trial_frame_time(rates, detector)
+        return _trial_frame_time(rates, detector, unverified)
     # A Rates is one trial with a scalar status word, so the detector methods
     # that rebuild one run per trial, mapped over the trailing batch axes that
     # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
@@ -849,7 +879,7 @@ def photon_counting_frame_time(
         pixels = jnp.broadcast_to(pixels, batch)
     rates = eqx.tree_at(lambda r: r.n_pix, rates, pixels)
     axes = _trial_axes(rates)
-    mapped = partial(_trial_frame_time, detector=detector)
+    mapped = partial(_trial_frame_time, detector=detector, unverified=unverified)
     for _ in batch:
         mapped = jax.vmap(mapped, in_axes=(axes,), out_axes=-1)
     return mapped(rates)
@@ -870,15 +900,26 @@ def _trial_axes(rates):
     return axes
 
 
-def _trial_frame_time(rates, detector):
+def _trial_frame_time(rates, detector, unverified):
     """Return the frame time of one trial, shape ``(W, ...)`` seconds."""
+    selected = isinstance(detector, ox.SelectedInstrument)
+    head = detector.detector if selected else detector
     if rates.carrier == "photon":
-        electrons = detector.electrons(rates)
+        electrons = head.electrons(rates)
     else:
         electrons = rates.integrate() if rates.spectral else rates
+    if selected and electrons.frame == "raw":
+        electrons = detector.detector_frame(electrons)
+    if head.pixel_response is not None and electrons.frame != "detector":
+        raise ValueError(
+            "raw electron rates skip the installed pixel response: give a "
+            "SelectedInstrument, or the electrons from "
+            "SelectedInstrument.detector_frame"
+        )
     total = electrons.total()
     pixels = electrons.n_pix
     pixels = pixels.reshape(pixels.shape + (1,) * (total.ndim - pixels.ndim))
     per_pixel = total / pixels
     frame_time = 1.0 / (_OCCUPANCY_DIVISOR * per_pixel)
-    return jnp.where(electrons.status == 0, frame_time, jnp.nan)
+    admitted = ox.status_ok(electrons.status, unverified=unverified)
+    return jnp.where(admitted, frame_time, jnp.nan)

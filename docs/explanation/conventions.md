@@ -52,7 +52,10 @@ diameter.
 `photon_counting_frame_time(rates, detector)` returns `1 / (6.73 r)` seconds per
 band, with `r` the electron rate of all sources per aperture pixel, the
 cadence at which a photon-counting EMCCD sees 1/6.73 electrons per pixel per
-frame.
+frame. Given a selected instrument instead of a detector, the electrons pass
+its `detector_frame`. A status word the `unverified` policy does not admit
+(`"reject"` by default; see `optixstuff.status_ok`) gives NaN, as it does in
+the exposure time and S/N.
 
 The hardware operand is the selected view of one configuration,
 `observatory.select("imager")`, where `observatory` is an `ox.Observatory` with a shared

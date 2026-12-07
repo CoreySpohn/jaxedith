@@ -992,6 +992,57 @@ def test_photon_counting_frame_time_follows_the_occupancy_rule():
         )
 
 
+def test_frame_time_unverified_policy():
+    """Fails if the frame time drops the word, admits a fatal bit or skips the frame.
+
+    Under reject any nonzero word gives NaN; under allow an unverified word
+    gives the clean cadence, bit for bit, and a fatal word still gives NaN. A
+    selected instrument with nothing installed gives the bare detector's
+    cadence, so the electrons pass ``detector_frame``; an installed pixel
+    response refuses raw electrons on the bare detector and refuses aperture
+    sums through the frame, instead of skipping either. Exact.
+    """
+    detector = IdealDetector(pixel_scale_arcsec=0.01, shape=(8, 8))
+    rates = _read()
+    clean = jaxedith.photon_counting_frame_time(rates, detector)
+    assert np.isfinite(clean).all()
+    selected = _instrument()
+    framed = jaxedith.photon_counting_frame_time(rates, selected)
+    assert framed.tobytes() == clean.tobytes()
+    for word, unverified_only in (
+        (ox.NO_LINEAR_BOUND, True),
+        (ox.OUT_OF_CALIBRATION_DOMAIN | ox.OUT_OF_LINEAR_RANGE, True),
+        (ox.NONFINITE, False),
+        (ox.NO_LINEAR_BOUND | ox.HEAD_ACCURACY, False),
+    ):
+        flagged = eqx.tree_at(lambda r: r.status, rates, jnp.int32(word))
+        for hardware in (detector, selected):
+            rejected = jaxedith.photon_counting_frame_time(flagged, hardware)
+            allowed = jaxedith.photon_counting_frame_time(
+                flagged, hardware, unverified="allow"
+            )
+            assert np.isnan(rejected).all()
+            if unverified_only:
+                assert allowed.tobytes() == clean.tobytes()
+            else:
+                assert np.isnan(allowed).all()
+    taps = np.zeros((3, 3))
+    taps[1] = [0.1, 0.8, 0.1]
+    coupled = eqx.tree_at(
+        lambda d: d.pixel_response,
+        detector,
+        ox.PixelResponse(ipc_kernel=taps),
+        is_leaf=lambda x: x is None,
+    )
+    with pytest.raises(ValueError, match="raw electron"):
+        jaxedith.photon_counting_frame_time(rates, coupled)
+    pupil = SimplePupil(circumscribed_diameter_m=DIAMETER_M, collecting_area_m2=AREA_M2)
+    with pytest.raises(ValueError):
+        jaxedith.photon_counting_frame_time(
+            rates, _selected(pupil, (ConstantThroughput(OPTICS),), coupled)
+        )
+
+
 def test_photon_counting_frame_time_integrates_and_aligns_pixel_counts_by_band():
     """The two bandwidths and pixel counts act along the leading band axis.
 
@@ -1143,6 +1194,44 @@ def test_scene_entry_points_equal_the_two_step_calls(planet_exposure_inputs):
                 post_processing=post_processing,
             ),
         )
+
+
+def test_wrappers_thread_unverified(planet_exposure_inputs, monkeypatch):
+    """Fails if a one-call wrapper drops or fixes the ``unverified`` policy.
+
+    Each wrapper hands its policy to the optixstuff calculator, which it calls
+    with nothing else changed, and allow on a clean record equals the
+    default, bit for bit. Exact.
+    """
+    common, keywords, target_snr, frame = planet_exposure_inputs
+    post_processing = ox.PostProcessing(background_variance_factor=1.0)
+    calls = (
+        (jaxedith.planet_exposure_time, "exposure_time", dict(target_snr=target_snr)),
+        (jaxedith.planet_snr, "snr", dict(time_s=3600.0)),
+    )
+    for function, name, given in calls:
+        seen = []
+        original = getattr(ox, name)
+
+        def spy(*args, original=original, seen=seen, **kwargs):
+            seen.append(kwargs["unverified"])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(ox, name, spy)
+        kwargs = dict(
+            contrast=1e-6,
+            **keywords,
+            **given,
+            frame_time_s=frame,
+            post_processing=post_processing,
+        )
+        default = function(*common, **kwargs)
+        allowed = function(*common, unverified="allow", **kwargs)
+        assert seen == ["reject", "allow"]
+        for got, want in zip(
+            jax.tree.leaves(allowed), jax.tree.leaves(default), strict=True
+        ):
+            assert np.asarray(got).tobytes() == np.asarray(want).tobytes()
 
 
 def _two_planet_scene():

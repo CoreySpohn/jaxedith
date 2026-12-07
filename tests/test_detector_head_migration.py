@@ -37,9 +37,9 @@ def test_src_reads_no_removed_detector_interface():
 
 
 def test_photon_counting_frame_time_annotation_names_the_concrete_classes():
-    """The detector argument is annotated with the concrete frame-plan classes."""
+    """The detector argument names the frame-plan classes and a selected view."""
     annotation = jaxedith.photon_counting_frame_time.__annotations__["detector"]
-    assert set(annotation.__args__) == set(FRAME_DETECTORS)
+    assert set(annotation.__args__) == {*FRAME_DETECTORS, ox.SelectedInstrument}
 
 
 def test_frame_time_is_the_same_for_every_frame_plan_detector():
