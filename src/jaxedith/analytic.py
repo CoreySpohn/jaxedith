@@ -15,6 +15,7 @@ light of field point sources or field galaxies, so a scene that carries any
 
 import os
 import sys
+from functools import partial
 from typing import NamedTuple
 
 import equinox as eqx
@@ -833,6 +834,43 @@ def photon_counting_frame_time(
     """
     if rates.n_pix is None:
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
+    batch = rates.status.shape
+    if not batch:
+        return _trial_frame_time(rates, detector)
+    # A Rates is one trial with a scalar status word, so the detector methods
+    # that rebuild one run per trial, mapped over the trailing batch axes that
+    # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
+    pixels = jnp.asarray(rates.n_pix)
+    if pixels.ndim:
+        pixels = pixels.reshape(pixels.shape + (1,) * (1 + len(batch) - pixels.ndim))
+        pixels = jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
+    else:
+        pixels = jnp.broadcast_to(pixels, batch)
+    rates = eqx.tree_at(lambda r: r.n_pix, rates, pixels)
+    axes = _trial_axes(rates)
+    mapped = partial(_trial_frame_time, detector=detector)
+    for _ in batch:
+        mapped = jax.vmap(mapped, in_axes=(axes,), out_axes=-1)
+    return mapped(rates)
+
+
+def _trial_axes(rates):
+    """Return ``in_axes`` mapping every leaf of ``rates`` over its last axis.
+
+    The quadrature and the zero ``field_sources`` do not depend on the trial
+    and stay unmapped; an integrated record carries none.
+    """
+    axes = jax.tree.map(lambda _: -1, rates)
+    unmapped = (lambda r: (r.quadrature, r.field_sources),)
+    if rates.variance is not None:
+        unmapped += (lambda r: (r.variance.quadrature, r.variance.field_sources),)
+    for where in unmapped:
+        axes = eqx.tree_at(where, axes, (None, None), is_leaf=lambda x: x is None)
+    return axes
+
+
+def _trial_frame_time(rates, detector):
+    """Return the frame time of one trial, shape ``(W, ...)`` seconds."""
     if rates.carrier == "photon":
         electrons = detector.electrons(rates)
     else:

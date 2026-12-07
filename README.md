@@ -156,13 +156,16 @@ record = jaxedith.scene_rates(
     resolution=resolution,
 )  # time_d: (T,) days; fields (W, Q, K, T), n_pix (W, K, T)
 time = ox.exposure_time(
-    record,
+    one_trial,
     selected.detector,
     7.0,
     frame_time_s=frame_time_s,
     post_processing=post_processing,
-)  # one time per band, planet and time
+)  # one time per band; vmap it over the K and T axes of record
 ```
+
+A `Rates` is one trial with a scalar status word, so a detector method or `optixstuff.snr` and
+`exposure_time` take one trial at a time: map them over the trailing planet and time axes of the record.
 
 Planets with `scene.valid` False read zero, so their exposure time is invalid.
 

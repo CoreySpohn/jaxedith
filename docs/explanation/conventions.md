@@ -137,7 +137,8 @@ reads each planet at each time with the terms of `rates`, taking positions from 
 and the node rows and planet photon flux densities from one `scene.sources` call made outside the map over
 planets and times. Its `Rates` has fields of shape `(W, Q, K, T)` and
 `n_pix` of shape `(W, K, T)`, the layout of `coronagraphoto.scene_aperture_rates`,
-and goes to `optixstuff.snr` or `optixstuff.exposure_time` unchanged.
+and goes to `optixstuff.snr` or `optixstuff.exposure_time` through a `jax.vmap` over
+the trailing planet and time axes, because a `Rates` is one trial with a scalar status word.
 
 ## Post-processing settings
 
