@@ -1049,9 +1049,19 @@ def test_frame_time_applies_pixel_record_domains():
     An offset record with a named domain needs conditions at the detector
     frame. Without them the call is refused; inside the domain the cadence
     equals the clean instrument's, bit for bit; outside it the unverified
-    word gives NaN under reject and the clean cadence under allow. Exact.
+    word gives NaN under reject and the clean cadence under allow. The same
+    holds for a record batched over three trials, which share the conditions.
+    Exact.
     """
     rates = _read()
+    axes = jax.tree.map(lambda _: -1, rates)
+    axes = eqx.tree_at(lambda r: r.quadrature, axes, None)
+    if rates.variance is not None:
+        axes = eqx.tree_at(lambda r: r.variance.quadrature, axes, None)
+    batched = jax.vmap(
+        lambda scale: eqx.tree_at(lambda r: r.planet, rates, scale * rates.planet),
+        out_axes=axes,
+    )(jnp.array([1.0, 2.0, 3.0]))
     pupil = _instrument().pupil
     elements = (ConstantThroughput(OPTICS),)
     detector = ox.GaussianDetector(pixel_scale_arcsec=0.01, shape=(8, 8))
@@ -1060,19 +1070,24 @@ def test_frame_time_applies_pixel_record_domains():
     calibrated = _selected(
         pupil, elements, detector, discrepancies=(_offset_record(detector, axis),)
     )
-    expected = jaxedith.photon_counting_frame_time(rates, clean)
-    assert np.isfinite(expected).all()
-    with pytest.raises(ValueError, match="conditions are required"):
-        jaxedith.photon_counting_frame_time(rates, calibrated)
-    for coordinate, outside in ((0.0, False), (2.0, True)):
-        for policy in ("reject", "allow"):
-            frame = jaxedith.photon_counting_frame_time(
-                rates, calibrated, conditions={axis: coordinate}, unverified=policy
-            )
-            if outside and policy == "reject":
-                assert np.isnan(frame).all()
-            else:
-                assert frame.tobytes() == expected.tobytes()
+    for record in (rates, batched):
+        expected = jaxedith.photon_counting_frame_time(record, clean)
+        assert expected.shape[1:] == record.batch_shape
+        assert np.isfinite(expected).all()
+        with pytest.raises(ValueError, match="conditions are required"):
+            jaxedith.photon_counting_frame_time(record, calibrated)
+        for coordinate, outside in ((0.0, False), (2.0, True)):
+            for policy in ("reject", "allow"):
+                frame = jaxedith.photon_counting_frame_time(
+                    record,
+                    calibrated,
+                    conditions={axis: coordinate},
+                    unverified=policy,
+                )
+                if outside and policy == "reject":
+                    assert np.isnan(frame).all()
+                else:
+                    assert frame.tobytes() == expected.tobytes()
 
 
 def test_photon_counting_frame_time_integrates_and_aligns_pixel_counts_by_band():
@@ -2324,13 +2339,15 @@ def test_photon_counting_frame_time_maps_a_field_only_batch():
     )
 
 
-def test_photon_counting_frame_time_broadcasts_a_shared_full_rank_field_term():
-    """Fails if a field term held with a singleton trial axis is mapped over it.
+@pytest.mark.parametrize("shared", ["full_rank_field", "band_field", "variance_pixels"])
+def test_photon_counting_frame_time_broadcasts_shared_terms(shared):
+    """Fails if a term shared by the trials is mapped over or misaligned.
 
-    The field term ``(W, Q, 1)`` is shared by the three trials of a planet term
-    ``(W, Q, 3)``, so each trial reads it. Eight ULPs cover the one-node
-    integration, the sum, and the occupancy calculation for the batched and
-    individual reads.
+    The three trials of a planet term ``(W, Q, 3)`` share one field term held
+    as ``(W, Q, 1)`` or ``(W, Q)``, or one variance pixel count ``(W,)``, so
+    each trial reads the shared term with its bands on the leading axis. Eight
+    ULPs cover the one-node integration, the sum, and the occupancy
+    calculation for the batched and individual reads.
     """
     quadrature = _quadrature((BAND, Band(600.0, 650.0)))
     detector = _instrument().detector
@@ -2360,11 +2377,15 @@ def test_photon_counting_frame_time_broadcasts_a_shared_full_rank_field_term():
         lambda r: (r.quadrature, r.variance.quadrature), axes, (None, None)
     )
     record = jax.vmap(trial, out_axes=axes)(planets)
-    record = eqx.tree_at(
-        lambda r: (r.field_sources, r.variance.field_sources),
-        record,
-        (field[..., None], 0.5 * field[..., None]),
-    )
+    if shared == "variance_pixels":
+        record = eqx.tree_at(lambda r: r.variance.n_pix, record, 0.5 * pixel_counts)
+    else:
+        held = field[..., None] if shared == "full_rank_field" else field
+        record = eqx.tree_at(
+            lambda r: (r.field_sources, r.variance.field_sources),
+            record,
+            (held, 0.5 * held),
+        )
     frame = jaxedith.photon_counting_frame_time(record, detector)
     want = jnp.stack(
         [jaxedith.photon_counting_frame_time(trial(p), detector) for p in planets],

@@ -889,7 +889,9 @@ def photon_counting_frame_time(
         detector: Frame-plan detector whose yield converts photon rates to
             electrons, or a selected instrument holding one.
         conditions: Exposure coordinates in raw units, one scalar per coordinate
-            in the installed pixel record domains. Ignored with a bare detector.
+            in the installed pixel record domains, shared by every trial of a
+            batched record (map the calculator for conditions per trial).
+            Ignored with a bare detector.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static.
 
@@ -912,21 +914,25 @@ def photon_counting_frame_time(
     # A Rates is one trial with a scalar status word, so the detector methods
     # that rebuild one run per trial, mapped over the trailing batch axes that
     # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
-    pixels = jnp.asarray(rates.n_pix)
-    if pixels.ndim:
-        pixels = pixels.reshape(pixels.shape + (1,) * (1 + len(batch) - pixels.ndim))
-        pixels = jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
-    else:
-        pixels = jnp.broadcast_to(pixels, batch)
-    # A field term shared by the trials (a scalar, or a singleton trial axis) is
-    # broadcast against the planet term, so every leaf maps over its last axis.
+    # A field term shared by the trials (a scalar, bands first without the
+    # trial axes, or a singleton trial axis) is broadcast against the planet
+    # term, so every leaf maps over its last axis.
     rates = eqx.tree_at(
-        lambda r: (r.n_pix, r.field_sources), rates, (pixels, _with_planet(rates))
+        lambda r: (r.n_pix, r.field_sources),
+        rates,
+        (_batched_pixels(rates.n_pix, batch), _with_planet(rates, batch)),
     )
-    if rates.variance is not None:
+    variance = rates.variance
+    if variance is not None:
         rates = eqx.tree_at(
-            lambda r: r.variance.field_sources, rates, _with_planet(rates.variance)
+            lambda r: r.variance.field_sources, rates, _with_planet(variance, batch)
         )
+        if variance.n_pix is not None:
+            rates = eqx.tree_at(
+                lambda r: r.variance.n_pix,
+                rates,
+                _batched_pixels(variance.n_pix, batch),
+            )
     axes = _trial_axes(rates)
     mapped = partial(
         _trial_frame_time,
@@ -939,12 +945,29 @@ def photon_counting_frame_time(
     return mapped(rates)
 
 
-def _with_planet(rates):
-    """Return the field term broadcast against the planet term's shape."""
+def _batched_pixels(n_pix, batch):
+    """Return a scalar or per-band pixel count broadcast to the batch axes."""
+    pixels = jnp.asarray(n_pix)
+    if not pixels.ndim:
+        return jnp.broadcast_to(pixels, batch)
+    pixels = pixels.reshape(pixels.shape + (1,) * (1 + len(batch) - pixels.ndim))
+    return jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
+
+
+def _with_planet(rates, batch):
+    """Return the field term broadcast against the planet term's shape.
+
+    A field term whose trailing axes are not the batch axes is shared by the
+    trials. When it also has a lower rank than the planet term, it holds the
+    leading axes (bands first), so it is padded with trailing unit axes before
+    broadcasting.
+    """
     field = rates.field_sources
-    return jnp.broadcast_to(
-        field, jnp.broadcast_shapes(field.shape, rates.planet.shape)
-    )
+    planet = rates.planet
+    shared = field.shape[max(field.ndim - len(batch), 0) :] != batch
+    if shared and 0 < field.ndim < planet.ndim:
+        field = field.reshape(field.shape + (1,) * (planet.ndim - field.ndim))
+    return jnp.broadcast_to(field, jnp.broadcast_shapes(field.shape, planet.shape))
 
 
 def _trial_axes(rates):
