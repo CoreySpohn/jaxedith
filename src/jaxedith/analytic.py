@@ -17,7 +17,7 @@ import os
 import sys
 from collections.abc import Mapping
 from functools import partial
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import equinox as eqx
 import jax
@@ -678,8 +678,12 @@ def _scene_rates_core(
     )(east, north, sources.planets, scene.valid, jnp.arange(time_d.size))
 
 
-def _check_aperture_pixel_response(selected: ox.SelectedInstrument) -> None:
-    """Refuse an installed pixel response, which aperture sums cannot carry."""
+def _check_aperture_pixel_response(selected: Any) -> None:
+    """Refuse an installed pixel response, which aperture sums cannot carry.
+
+    The argument is untyped so that a bare instrument reaches ``require_selected``
+    and gets its message, not a type-check error.
+    """
     ox.require_selected(selected)
     if selected.detector.pixel_response is not None:
         raise ValueError(
