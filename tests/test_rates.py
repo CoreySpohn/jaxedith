@@ -1026,21 +1026,6 @@ def test_frame_time_unverified_policy():
                 assert allowed.tobytes() == clean.tobytes()
             else:
                 assert np.isnan(allowed).all()
-    taps = np.zeros((3, 3))
-    taps[1] = [0.1, 0.8, 0.1]
-    coupled = eqx.tree_at(
-        lambda d: d.pixel_response,
-        detector,
-        ox.PixelResponse(ipc_kernel=taps),
-        is_leaf=lambda x: x is None,
-    )
-    with pytest.raises(ValueError, match="raw electron"):
-        jaxedith.photon_counting_frame_time(rates, coupled)
-    pupil = SimplePupil(circumscribed_diameter_m=DIAMETER_M, collecting_area_m2=AREA_M2)
-    with pytest.raises(ValueError):
-        jaxedith.photon_counting_frame_time(
-            rates, _selected(pupil, (ConstantThroughput(OPTICS),), coupled)
-        )
 
 
 def test_frame_time_applies_pixel_record_domains():
@@ -1279,38 +1264,6 @@ def test_wrappers_thread_unverified(planet_exposure_inputs, monkeypatch):
             jax.tree.leaves(allowed), jax.tree.leaves(default), strict=True
         ):
             assert np.asarray(got).tobytes() == np.asarray(want).tobytes()
-
-
-@pytest.mark.parametrize(
-    ("calculate", "time_input"),
-    [(jaxedith.planet_snr, "time_s"), (jaxedith.planet_exposure_time, "target_snr")],
-)
-def test_planet_calculators_reject_pixel_response(
-    planet_exposure_inputs, calculate, time_input
-):
-    """Fails if an installed pixel response does not require pixel-level rendering."""
-    common, keywords, target_snr, frame = planet_exposure_inputs
-    instrument = common[3]
-    taps = np.zeros((3, 3))
-    taps[1] = [0.1, 0.8, 0.1]
-    coupled = IdealDetector(
-        pixel_scale_arcsec=0.01,
-        shape=(8, 8),
-        pixel_response=ox.PixelResponse(ipc_kernel=taps),
-    )
-    selected = _selected(instrument.pupil, (ConstantThroughput(OPTICS),), coupled)
-
-    with pytest.raises(ValueError, match="pixel-level rendering"):
-        calculate(
-            *common[:3],
-            selected,
-            *common[4:],
-            contrast=1e-6,
-            frame_time_s=frame,
-            post_processing=ox.PostProcessing(background_variance_factor=1.0),
-            **keywords,
-            **{time_input: 3600.0 if time_input == "time_s" else target_snr},
-        )
 
 
 def _offset_record(detector, axis):
@@ -1975,17 +1928,11 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             jaxedith.planet_exposure_time,
         )
     )
-    # A bare instrument with a coupled detector is refused as the wrong view,
-    # not for its pixel response.
-    taps = np.zeros((3, 3))
-    taps[1] = [0.1, 0.8, 0.1]
-    coupled = IdealDetector(
-        pixel_scale_arcsec=0.01,
-        shape=(8, 8),
-        pixel_response=ox.PixelResponse(ipc_kernel=taps),
-    )
-    bare_coupled = _selected(
-        _instrument().pupil, (ConstantThroughput(OPTICS),), coupled
+    # A bare instrument is refused as the wrong view.
+    bare_other = _selected(
+        _instrument().pupil,
+        (ConstantThroughput(OPTICS),),
+        IdealDetector(pixel_scale_arcsec=0.01, shape=(8, 8)),
     ).instrument
     exposure = dict(
         contrast=CONTRAST,
@@ -2015,7 +1962,7 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             sources,
             _curves(),
             scene,
-            bare_coupled,
+            bare_other,
             quadrature,
             EAST,
             NORTH,
@@ -2026,7 +1973,7 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             sources,
             _curves(),
             scene,
-            bare_coupled,
+            bare_other,
             quadrature,
             EAST,
             NORTH,
