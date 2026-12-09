@@ -15,8 +15,9 @@ light of field point sources or field galaxies, so a scene that carries any
 
 import os
 import sys
+from collections.abc import Mapping
 from functools import partial
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import equinox as eqx
 import jax
@@ -677,6 +678,20 @@ def _scene_rates_core(
     )(east, north, sources.planets, scene.valid, jnp.arange(time_d.size))
 
 
+def _check_aperture_pixel_response(selected: Any) -> None:
+    """Refuse an installed pixel response, which aperture sums cannot carry.
+
+    The argument is untyped so that a bare instrument reaches ``require_selected``
+    and gets its message, not a type-check error.
+    """
+    ox.require_selected(selected)
+    if selected.detector.pixel_response is not None:
+        raise ValueError(
+            "the analytic rates are aperture sums and the installed pixel response "
+            "acts on detector pixels, so this instrument needs pixel-level rendering"
+        )
+
+
 def planet_exposure_time(
     sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
@@ -690,6 +705,7 @@ def planet_exposure_time(
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> ox.ExposureTime:
     """Return the live time reaching ``target_snr`` for one planet.
@@ -697,10 +713,12 @@ def planet_exposure_time(
     The one-call entry point for the scalar calculators, for the single planet
     at ``east_arcsec``, ``north_arcsec`` with ``contrast``; the scene's other
     planets are not read (:func:`scene_rates` reads all of them). It is
-    ``optixstuff.exposure_time(rates(...), selected.detector, target_snr,
+    ``optixstuff.exposure_time(rates(...), selected, target_snr,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    unverified=unverified)`` and does no arithmetic of its own; see those
-    functions for every argument and for the meaning of ``valid``.
+    conditions=conditions, unverified=unverified)`` and does no arithmetic
+    of its own. The rates pass through the instrument's ``detector_frame``,
+    which applies installed pixel records and contributes their status words
+    to the ``unverified`` policy.
 
     Args:
         sources: As in :func:`rates`.
@@ -715,6 +733,8 @@ def planet_exposure_time(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.exposure_time``.
 
@@ -722,7 +742,12 @@ def planet_exposure_time(
         Continuous live seconds per band, shape ``(W,)``, with NaN and
         ``valid`` False where the target cannot be reached, the read is not
         ``Rates.supported``, or the status word is not admitted.
+
+    Raises:
+        ValueError: If the detector has a pixel response that requires
+            pixel-level rendering.
     """
+    _check_aperture_pixel_response(selected)
     record = _rates(
         sources,
         curves,
@@ -736,10 +761,11 @@ def planet_exposure_time(
     )
     return ox.exposure_time(
         record,
-        selected.detector,
+        selected,
         target_snr,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        conditions=conditions,
         unverified=unverified,
     )
 
@@ -757,15 +783,19 @@ def planet_snr(
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return one planet's S/N per band after ``time_s`` live seconds.
 
     The planet is the one at ``east_arcsec``, ``north_arcsec`` with
     ``contrast``; the scene's other planets are not read. It is
-    ``optixstuff.snr(rates(...), selected.detector, time_s,
+    ``optixstuff.snr(rates(...), selected, time_s,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    unverified=unverified)`` and does no arithmetic of its own.
+    conditions=conditions, unverified=unverified)`` and does no arithmetic
+    of its own. The rates pass through the instrument's ``detector_frame``,
+    which applies installed pixel records and contributes their status words
+    to the ``unverified`` policy.
 
     Args:
         sources: As in :func:`rates`.
@@ -780,13 +810,20 @@ def planet_snr(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.snr``.
 
     Returns:
         S/N per band, shape ``(W,)``, NaN where the read is not
         ``Rates.supported`` or the status word is not admitted.
+
+    Raises:
+        ValueError: If the detector has a pixel response that requires
+            pixel-level rendering.
     """
+    _check_aperture_pixel_response(selected)
     record = _rates(
         sources,
         curves,
@@ -800,10 +837,11 @@ def planet_snr(
     )
     return ox.snr(
         record,
-        selected.detector,
+        selected,
         time_s,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        conditions=conditions,
         unverified=unverified,
     )
 
@@ -819,6 +857,7 @@ def photon_counting_frame_time(
         | ox.SelectedInstrument
     ),
     *,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
@@ -849,6 +888,10 @@ def photon_counting_frame_time(
             can be scalar, per band, or supplied for each aperture.
         detector: Frame-plan detector whose yield converts photon rates to
             electrons, or a selected instrument holding one.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains, shared by every trial of a
+            batched record (map the calculator for conditions per trial).
+            Ignored with a bare detector.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static.
 
@@ -867,40 +910,79 @@ def photon_counting_frame_time(
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
     batch = rates.batch_shape
     if not batch:
-        return _trial_frame_time(rates, detector, unverified)
+        return _trial_frame_time(rates, detector, conditions, unverified)
     # A Rates is one trial with a scalar status word, so the detector methods
     # that rebuild one run per trial, mapped over the trailing batch axes that
     # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
-    pixels = jnp.asarray(rates.n_pix)
-    if pixels.ndim:
-        pixels = pixels.reshape(pixels.shape + (1,) * (1 + len(batch) - pixels.ndim))
-        pixels = jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
-    else:
-        pixels = jnp.broadcast_to(pixels, batch)
-    rates = eqx.tree_at(lambda r: r.n_pix, rates, pixels)
+    # A field term shared by the trials (a scalar, bands first without the
+    # trial axes, or a singleton trial axis) is broadcast against the planet
+    # term, so every leaf maps over its last axis.
+    rates = eqx.tree_at(
+        lambda r: (r.n_pix, r.field_sources),
+        rates,
+        (_batched_pixels(rates.n_pix, batch), _with_planet(rates, batch)),
+    )
+    variance = rates.variance
+    if variance is not None:
+        rates = eqx.tree_at(
+            lambda r: r.variance.field_sources, rates, _with_planet(variance, batch)
+        )
+        if variance.n_pix is not None:
+            rates = eqx.tree_at(
+                lambda r: r.variance.n_pix,
+                rates,
+                _batched_pixels(variance.n_pix, batch),
+            )
     axes = _trial_axes(rates)
-    mapped = partial(_trial_frame_time, detector=detector, unverified=unverified)
+    mapped = partial(
+        _trial_frame_time,
+        detector=detector,
+        conditions=conditions,
+        unverified=unverified,
+    )
     for _ in batch:
         mapped = jax.vmap(mapped, in_axes=(axes,), out_axes=-1)
     return mapped(rates)
 
 
-def _trial_axes(rates):
-    """Return ``in_axes`` mapping every leaf of ``rates`` over its last axis.
+def _batched_pixels(n_pix, batch):
+    """Return a scalar or per-band pixel count broadcast to the batch axes."""
+    pixels = jnp.asarray(n_pix)
+    if not pixels.ndim:
+        return jnp.broadcast_to(pixels, batch)
+    pixels = pixels.reshape(pixels.shape + (1,) * (1 + len(batch) - pixels.ndim))
+    return jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
 
-    The quadrature and the zero ``field_sources`` do not depend on the trial
-    and stay unmapped; an integrated record carries none.
+
+def _with_planet(rates, batch):
+    """Return the field term broadcast against the planet term's shape.
+
+    A field term whose trailing axes are not the batch axes is shared by the
+    trials. When it also has a lower rank than the planet term, it holds the
+    leading axes (bands first), so it is padded with trailing unit axes before
+    broadcasting.
+    """
+    field = rates.field_sources
+    planet = rates.planet
+    shared = field.shape[max(field.ndim - len(batch), 0) :] != batch
+    if shared and 0 < field.ndim < planet.ndim:
+        field = field.reshape(field.shape + (1,) * (planet.ndim - field.ndim))
+    return jnp.broadcast_to(field, jnp.broadcast_shapes(field.shape, planet.shape))
+
+
+def _trial_axes(rates):
+    """Return ``in_axes`` mapping the trial leaves over their last axis.
+
+    The quadrature stays unmapped in both the rates and the variance record.
     """
     axes = jax.tree.map(lambda _: -1, rates)
-    unmapped = (lambda r: (r.quadrature, r.field_sources),)
+    axes = eqx.tree_at(lambda r: r.quadrature, axes, None, is_leaf=lambda x: x is None)
     if rates.variance is not None:
-        unmapped += (lambda r: (r.variance.quadrature, r.variance.field_sources),)
-    for where in unmapped:
-        axes = eqx.tree_at(where, axes, (None, None), is_leaf=lambda x: x is None)
+        axes = eqx.tree_at(lambda r: r.variance, axes, _trial_axes(rates.variance))
     return axes
 
 
-def _trial_frame_time(rates, detector, unverified):
+def _trial_frame_time(rates, detector, conditions, unverified):
     """Return the frame time of one trial, shape ``(W, ...)`` seconds."""
     selected = isinstance(detector, ox.SelectedInstrument)
     head = detector.detector if selected else detector
@@ -909,7 +991,7 @@ def _trial_frame_time(rates, detector, unverified):
     else:
         electrons = rates.integrate() if rates.spectral else rates
     if selected and electrons.frame == "raw":
-        electrons = detector.detector_frame(electrons)
+        electrons = detector.detector_frame(electrons, conditions=conditions)
     if head.pixel_response is not None and electrons.frame != "detector":
         raise ValueError(
             "raw electron rates skip the installed pixel response: give a "
