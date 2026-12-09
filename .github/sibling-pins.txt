@@ -3,4 +3,4 @@
 hwoutils @ git+https://github.com/CoreySpohn/hwoutils@d2098e497c77f7c471ffb70968d97cd2174202c8
 orbix @ git+https://github.com/CoreySpohn/orbix@193d94cee2ce0121b3bbafb33ab4d1e63da5f1ed
 optixstuff @ git+https://github.com/CoreySpohn/optixstuff@d318234eab3ffde0cec564d25e87708799f2b4ef
-skyscapes @ git+https://github.com/CoreySpohn/skyscapes@47c91264b41ca2bed8b02141f911a4a93e17b7bd
+skyscapes @ git+https://github.com/CoreySpohn/skyscapes@c5e3fa935b44342f267ad95773cf873b5f8e8d79
