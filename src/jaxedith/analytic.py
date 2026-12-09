@@ -15,6 +15,7 @@ light of field point sources or field galaxies, so a scene that carries any
 
 import os
 import sys
+from collections.abc import Mapping
 from functools import partial
 from typing import Literal, NamedTuple
 
@@ -677,6 +678,15 @@ def _scene_rates_core(
     )(east, north, sources.planets, scene.valid, jnp.arange(time_d.size))
 
 
+def _check_aperture_pixel_response(selected: ox.SelectedInstrument) -> None:
+    """Refuse an installed pixel response, which aperture sums cannot carry."""
+    if selected.detector.pixel_response is not None:
+        raise ValueError(
+            "the analytic rates are aperture sums and the installed pixel response "
+            "acts on detector pixels, so this instrument needs pixel-level rendering"
+        )
+
+
 def planet_exposure_time(
     sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
@@ -690,6 +700,7 @@ def planet_exposure_time(
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> ox.ExposureTime:
     """Return the live time reaching ``target_snr`` for one planet.
@@ -697,10 +708,12 @@ def planet_exposure_time(
     The one-call entry point for the scalar calculators, for the single planet
     at ``east_arcsec``, ``north_arcsec`` with ``contrast``; the scene's other
     planets are not read (:func:`scene_rates` reads all of them). It is
-    ``optixstuff.exposure_time(rates(...), selected.detector, target_snr,
+    ``optixstuff.exposure_time(rates(...), selected, target_snr,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    unverified=unverified)`` and does no arithmetic of its own; see those
-    functions for every argument and for the meaning of ``valid``.
+    conditions=conditions, unverified=unverified)`` and does no arithmetic
+    of its own. The rates pass through the instrument's ``detector_frame``,
+    which applies installed pixel records and contributes their status words
+    to the ``unverified`` policy.
 
     Args:
         sources: As in :func:`rates`.
@@ -715,6 +728,8 @@ def planet_exposure_time(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.exposure_time``.
 
@@ -722,7 +737,12 @@ def planet_exposure_time(
         Continuous live seconds per band, shape ``(W,)``, with NaN and
         ``valid`` False where the target cannot be reached, the read is not
         ``Rates.supported``, or the status word is not admitted.
+
+    Raises:
+        ValueError: If the detector has a pixel response that requires
+            pixel-level rendering.
     """
+    _check_aperture_pixel_response(selected)
     record = _rates(
         sources,
         curves,
@@ -736,10 +756,11 @@ def planet_exposure_time(
     )
     return ox.exposure_time(
         record,
-        selected.detector,
+        selected,
         target_snr,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        conditions=conditions,
         unverified=unverified,
     )
 
@@ -757,15 +778,19 @@ def planet_snr(
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return one planet's S/N per band after ``time_s`` live seconds.
 
     The planet is the one at ``east_arcsec``, ``north_arcsec`` with
     ``contrast``; the scene's other planets are not read. It is
-    ``optixstuff.snr(rates(...), selected.detector, time_s,
+    ``optixstuff.snr(rates(...), selected, time_s,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    unverified=unverified)`` and does no arithmetic of its own.
+    conditions=conditions, unverified=unverified)`` and does no arithmetic
+    of its own. The rates pass through the instrument's ``detector_frame``,
+    which applies installed pixel records and contributes their status words
+    to the ``unverified`` policy.
 
     Args:
         sources: As in :func:`rates`.
@@ -780,13 +805,20 @@ def planet_snr(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.snr``.
 
     Returns:
         S/N per band, shape ``(W,)``, NaN where the read is not
         ``Rates.supported`` or the status word is not admitted.
+
+    Raises:
+        ValueError: If the detector has a pixel response that requires
+            pixel-level rendering.
     """
+    _check_aperture_pixel_response(selected)
     record = _rates(
         sources,
         curves,
@@ -800,10 +832,11 @@ def planet_snr(
     )
     return ox.snr(
         record,
-        selected.detector,
+        selected,
         time_s,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
+        conditions=conditions,
         unverified=unverified,
     )
 
@@ -886,17 +919,22 @@ def photon_counting_frame_time(
 
 
 def _trial_axes(rates):
-    """Return ``in_axes`` mapping every leaf of ``rates`` over its last axis.
+    """Return ``in_axes`` mapping the trial leaves over their last axis.
 
-    The quadrature and the zero ``field_sources`` do not depend on the trial
-    and stay unmapped; an integrated record carries none.
+    The quadrature stays unmapped. The field term is mapped when it has the
+    same rank as the planet term. The scalar field term in a scene read stays
+    unmapped. The same rules apply to the variance record.
     """
     axes = jax.tree.map(lambda _: -1, rates)
-    unmapped = (lambda r: (r.quadrature, r.field_sources),)
+    field_axis = -1 if rates.field_sources.ndim == rates.planet.ndim else None
+    axes = eqx.tree_at(
+        lambda r: (r.quadrature, r.field_sources),
+        axes,
+        (None, field_axis),
+        is_leaf=lambda x: x is None,
+    )
     if rates.variance is not None:
-        unmapped += (lambda r: (r.variance.quadrature, r.variance.field_sources),)
-    for where in unmapped:
-        axes = eqx.tree_at(where, axes, (None, None), is_leaf=lambda x: x is None)
+        axes = eqx.tree_at(lambda r: r.variance, axes, _trial_axes(rates.variance))
     return axes
 
 
