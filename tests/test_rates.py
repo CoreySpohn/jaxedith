@@ -1043,6 +1043,38 @@ def test_frame_time_unverified_policy():
         )
 
 
+def test_frame_time_applies_pixel_record_domains():
+    """Fails if the frame time cannot take conditions for an installed record.
+
+    An offset record with a named domain needs conditions at the detector
+    frame. Without them the call is refused; inside the domain the cadence
+    equals the clean instrument's, bit for bit; outside it the unverified
+    word gives NaN under reject and the clean cadence under allow. Exact.
+    """
+    rates = _read()
+    pupil = _instrument().pupil
+    elements = (ConstantThroughput(OPTICS),)
+    detector = ox.GaussianDetector(pixel_scale_arcsec=0.01, shape=(8, 8))
+    axis = "pointing_x_arcsec"
+    clean = _selected(pupil, elements, detector)
+    calibrated = _selected(
+        pupil, elements, detector, discrepancies=(_offset_record(detector, axis),)
+    )
+    expected = jaxedith.photon_counting_frame_time(rates, clean)
+    assert np.isfinite(expected).all()
+    with pytest.raises(ValueError, match="conditions are required"):
+        jaxedith.photon_counting_frame_time(rates, calibrated)
+    for coordinate, outside in ((0.0, False), (2.0, True)):
+        for policy in ("reject", "allow"):
+            frame = jaxedith.photon_counting_frame_time(
+                rates, calibrated, conditions={axis: coordinate}, unverified=policy
+            )
+            if outside and policy == "reject":
+                assert np.isnan(frame).all()
+            else:
+                assert frame.tobytes() == expected.tobytes()
+
+
 def test_photon_counting_frame_time_integrates_and_aligns_pixel_counts_by_band():
     """The two bandwidths and pixel counts act along the leading band axis.
 
@@ -1161,7 +1193,7 @@ def test_scene_entry_points_equal_the_two_step_calls(planet_exposure_inputs):
     ):
         wanted = ox.exposure_time(
             rates,
-            instrument.detector,
+            instrument,
             target_snr,
             frame_time_s=frame,
             post_processing=post_processing,
@@ -1188,7 +1220,7 @@ def test_scene_entry_points_equal_the_two_step_calls(planet_exposure_inputs):
             ),
             ox.snr(
                 rates,
-                instrument.detector,
+                instrument,
                 3600.0,
                 frame_time_s=frame,
                 post_processing=post_processing,
@@ -1266,26 +1298,9 @@ def test_planet_calculators_reject_pixel_response(
         )
 
 
-@pytest.mark.parametrize(
-    ("calculate", "time_input"),
-    [(jaxedith.planet_snr, "time_s"), (jaxedith.planet_exposure_time, "target_snr")],
-)
-def test_planet_calculators_apply_pixel_record_domains(
-    planet_exposure_inputs, calculate, time_input
-):
-    """Fails if the installed offset domain does not reach the calculator policy.
-
-    A calculator that skipped the record would return the clean result without
-    conditions instead of refusing the call. An offset leaves aperture
-    statistics unchanged, so admitted values equal the clean instrument's
-    values bit for bit.
-    """
-    common, keywords, target_snr, frame = planet_exposure_inputs
-    pupil = common[3].pupil
-    elements = (ConstantThroughput(OPTICS),)
-    detector = ox.GaussianDetector(pixel_scale_arcsec=0.01, shape=(8, 8))
-    axis = "pointing_x_arcsec"
-    offset = ox.PixelDiscrepancy(
+def _offset_record(detector, axis):
+    """Return a detector offset record whose domain is ``axis`` in [-1, 1]."""
+    return ox.PixelDiscrepancy(
         frame="detector",
         kind="offset",
         origin_yx=(0, 0),
@@ -1306,6 +1321,28 @@ def test_planet_calculators_apply_pixel_record_domains(
         certificate=None,
         built_at=(),
     )
+
+
+@pytest.mark.parametrize(
+    ("calculate", "time_input"),
+    [(jaxedith.planet_snr, "time_s"), (jaxedith.planet_exposure_time, "target_snr")],
+)
+def test_planet_calculators_apply_pixel_record_domains(
+    planet_exposure_inputs, calculate, time_input
+):
+    """Fails if the installed offset domain does not reach the calculator policy.
+
+    A calculator that skipped the record would return the clean result without
+    conditions instead of refusing the call. An offset leaves aperture
+    statistics unchanged, so admitted values equal the clean instrument's
+    values bit for bit.
+    """
+    common, keywords, target_snr, frame = planet_exposure_inputs
+    pupil = common[3].pupil
+    elements = (ConstantThroughput(OPTICS),)
+    detector = ox.GaussianDetector(pixel_scale_arcsec=0.01, shape=(8, 8))
+    axis = "pointing_x_arcsec"
+    offset = _offset_record(detector, axis)
     clean = _selected(pupil, elements, detector)
     calibrated = _selected(pupil, elements, detector, discrepancies=(offset,))
 
@@ -1914,8 +1951,31 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
     sources = _sources(scene, quadrature)
     bare = _instrument().instrument
     # The test-time annotation checker would refuse first; reach the entry's own check.
-    rates, scene_rates = (
-        inspect.unwrap(function) for function in (jaxedith.rates, jaxedith.scene_rates)
+    rates, scene_rates, planet_snr, planet_exposure_time = (
+        inspect.unwrap(function)
+        for function in (
+            jaxedith.rates,
+            jaxedith.scene_rates,
+            jaxedith.planet_snr,
+            jaxedith.planet_exposure_time,
+        )
+    )
+    # A bare instrument with a coupled detector is refused as the wrong view,
+    # not for its pixel response.
+    taps = np.zeros((3, 3))
+    taps[1] = [0.1, 0.8, 0.1]
+    coupled = IdealDetector(
+        pixel_scale_arcsec=0.01,
+        shape=(8, 8),
+        pixel_response=ox.PixelResponse(ipc_kernel=taps),
+    )
+    bare_coupled = _selected(
+        _instrument().pupil, (ConstantThroughput(OPTICS),), coupled
+    ).instrument
+    exposure = dict(
+        contrast=CONTRAST,
+        frame_time_s=100.0,
+        post_processing=ox.PostProcessing(background_variance_factor=1.0),
     )
     for call in (
         lambda: rates(
@@ -1935,6 +1995,28 @@ def test_a_bare_instrument_is_refused_and_the_view_traces_once():
             quadrature,
             jnp.array([0.0]),
             resolution=_resolution(scene, quadrature),
+        ),
+        lambda: planet_snr(
+            sources,
+            _curves(),
+            scene,
+            bare_coupled,
+            quadrature,
+            EAST,
+            NORTH,
+            time_s=3600.0,
+            **exposure,
+        ),
+        lambda: planet_exposure_time(
+            sources,
+            _curves(),
+            scene,
+            bare_coupled,
+            quadrature,
+            EAST,
+            NORTH,
+            target_snr=5.0,
+            **exposure,
         ),
     ):
         with pytest.raises(TypeError, match=r"observatory\.select\(name\)"):
@@ -2202,6 +2284,90 @@ def test_photon_counting_frame_time_maps_batched_field_sources():
     frame = jaxedith.photon_counting_frame_time(record, detector)
     want = jnp.stack(
         [jaxedith.photon_counting_frame_time(trial(term), detector) for term in field],
+        axis=-1,
+    )
+    assert frame.shape == want.shape
+    np.testing.assert_allclose(
+        frame, want, rtol=float(ulps(8, jnp.ones((), frame.dtype))), atol=0
+    )
+
+
+def test_photon_counting_frame_time_maps_a_field_only_batch():
+    """Fails if a batch with no planet term pairs a trial with every field term.
+
+    The absent planet term maps to shape ``(3,)`` while the field term is
+    ``(W, Q, 3)``, so the two ranks differ although both carry the trial axis.
+    Eight ULPs cover the one-node integration, the sum, and the occupancy
+    calculation for the batched and individual reads.
+    """
+    quadrature = _quadrature((BAND, Band(600.0, 650.0)))
+    detector = _instrument().detector
+    field = jnp.array([[[0.1], [0.2]], [[0.4], [0.5]], [[0.6], [0.9]]])
+    pixel_counts = jnp.array([20.0, 40.0])
+
+    def trial(field_sources):
+        return ox.Rates(
+            quadrature, "electron", field_sources=field_sources, n_pix=pixel_counts
+        )
+
+    axes = jax.tree.map(lambda _: -1, trial(field[0]))
+    axes = eqx.tree_at(lambda r: r.quadrature, axes, None)
+    record = jax.vmap(trial, out_axes=axes)(field)
+    frame = jaxedith.photon_counting_frame_time(record, detector)
+    want = jnp.stack(
+        [jaxedith.photon_counting_frame_time(trial(term), detector) for term in field],
+        axis=-1,
+    )
+    assert frame.shape == want.shape
+    np.testing.assert_allclose(
+        frame, want, rtol=float(ulps(8, jnp.ones((), frame.dtype))), atol=0
+    )
+
+
+def test_photon_counting_frame_time_broadcasts_a_shared_full_rank_field_term():
+    """Fails if a field term held with a singleton trial axis is mapped over it.
+
+    The field term ``(W, Q, 1)`` is shared by the three trials of a planet term
+    ``(W, Q, 3)``, so each trial reads it. Eight ULPs cover the one-node
+    integration, the sum, and the occupancy calculation for the batched and
+    individual reads.
+    """
+    quadrature = _quadrature((BAND, Band(600.0, 650.0)))
+    detector = _instrument().detector
+    planets = jnp.array([[[0.01], [0.02]], [[0.03], [0.05]], [[0.04], [0.07]]])
+    field = jnp.array([[0.1], [0.4]])
+    pixel_counts = jnp.array([20.0, 40.0])
+
+    def trial(planet):
+        variance = ox.Rates(
+            quadrature,
+            "electron",
+            planet=0.5 * planet,
+            field_sources=0.5 * field,
+            n_pix=0.5 * pixel_counts,
+        )
+        return ox.Rates(
+            quadrature,
+            "electron",
+            planet=planet,
+            field_sources=field,
+            n_pix=pixel_counts,
+            variance=variance,
+        )
+
+    axes = jax.tree.map(lambda _: -1, trial(planets[0]))
+    axes = eqx.tree_at(
+        lambda r: (r.quadrature, r.variance.quadrature), axes, (None, None)
+    )
+    record = jax.vmap(trial, out_axes=axes)(planets)
+    record = eqx.tree_at(
+        lambda r: (r.field_sources, r.variance.field_sources),
+        record,
+        (field[..., None], 0.5 * field[..., None]),
+    )
+    frame = jaxedith.photon_counting_frame_time(record, detector)
+    want = jnp.stack(
+        [jaxedith.photon_counting_frame_time(trial(p), detector) for p in planets],
         axis=-1,
     )
     assert frame.shape == want.shape

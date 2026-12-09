@@ -680,6 +680,7 @@ def _scene_rates_core(
 
 def _check_aperture_pixel_response(selected: ox.SelectedInstrument) -> None:
     """Refuse an installed pixel response, which aperture sums cannot carry."""
+    ox.require_selected(selected)
     if selected.detector.pixel_response is not None:
         raise ValueError(
             "the analytic rates are aperture sums and the installed pixel response "
@@ -852,6 +853,7 @@ def photon_counting_frame_time(
         | ox.SelectedInstrument
     ),
     *,
+    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
@@ -882,6 +884,8 @@ def photon_counting_frame_time(
             can be scalar, per band, or supplied for each aperture.
         detector: Frame-plan detector whose yield converts photon rates to
             electrons, or a selected instrument holding one.
+        conditions: Exposure coordinates in raw units, one scalar per coordinate
+            in the installed pixel record domains. Ignored with a bare detector.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static.
 
@@ -900,7 +904,7 @@ def photon_counting_frame_time(
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
     batch = rates.batch_shape
     if not batch:
-        return _trial_frame_time(rates, detector, unverified)
+        return _trial_frame_time(rates, detector, conditions, unverified)
     # A Rates is one trial with a scalar status word, so the detector methods
     # that rebuild one run per trial, mapped over the trailing batch axes that
     # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
@@ -910,35 +914,48 @@ def photon_counting_frame_time(
         pixels = jnp.broadcast_to(pixels, pixels.shape[:1] + batch)
     else:
         pixels = jnp.broadcast_to(pixels, batch)
-    rates = eqx.tree_at(lambda r: r.n_pix, rates, pixels)
+    # A field term shared by the trials (a scalar, or a singleton trial axis) is
+    # broadcast against the planet term, so every leaf maps over its last axis.
+    rates = eqx.tree_at(
+        lambda r: (r.n_pix, r.field_sources), rates, (pixels, _with_planet(rates))
+    )
+    if rates.variance is not None:
+        rates = eqx.tree_at(
+            lambda r: r.variance.field_sources, rates, _with_planet(rates.variance)
+        )
     axes = _trial_axes(rates)
-    mapped = partial(_trial_frame_time, detector=detector, unverified=unverified)
+    mapped = partial(
+        _trial_frame_time,
+        detector=detector,
+        conditions=conditions,
+        unverified=unverified,
+    )
     for _ in batch:
         mapped = jax.vmap(mapped, in_axes=(axes,), out_axes=-1)
     return mapped(rates)
 
 
+def _with_planet(rates):
+    """Return the field term broadcast against the planet term's shape."""
+    field = rates.field_sources
+    return jnp.broadcast_to(
+        field, jnp.broadcast_shapes(field.shape, rates.planet.shape)
+    )
+
+
 def _trial_axes(rates):
     """Return ``in_axes`` mapping the trial leaves over their last axis.
 
-    The quadrature stays unmapped. The field term is mapped when it has the
-    same rank as the planet term. The scalar field term in a scene read stays
-    unmapped. The same rules apply to the variance record.
+    The quadrature stays unmapped in both the rates and the variance record.
     """
     axes = jax.tree.map(lambda _: -1, rates)
-    field_axis = -1 if rates.field_sources.ndim == rates.planet.ndim else None
-    axes = eqx.tree_at(
-        lambda r: (r.quadrature, r.field_sources),
-        axes,
-        (None, field_axis),
-        is_leaf=lambda x: x is None,
-    )
+    axes = eqx.tree_at(lambda r: r.quadrature, axes, None, is_leaf=lambda x: x is None)
     if rates.variance is not None:
         axes = eqx.tree_at(lambda r: r.variance, axes, _trial_axes(rates.variance))
     return axes
 
 
-def _trial_frame_time(rates, detector, unverified):
+def _trial_frame_time(rates, detector, conditions, unverified):
     """Return the frame time of one trial, shape ``(W, ...)`` seconds."""
     selected = isinstance(detector, ox.SelectedInstrument)
     head = detector.detector if selected else detector
@@ -947,7 +964,7 @@ def _trial_frame_time(rates, detector, unverified):
     else:
         electrons = rates.integrate() if rates.spectral else rates
     if selected and electrons.frame == "raw":
-        electrons = detector.detector_frame(electrons)
+        electrons = detector.detector_frame(electrons, conditions=conditions)
     if head.pixel_response is not None and electrons.frame != "detector":
         raise ValueError(
             "raw electron rates skip the installed pixel response: give a "
