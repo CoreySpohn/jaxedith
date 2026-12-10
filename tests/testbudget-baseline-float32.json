@@ -1,0 +1,22 @@
+{
+ "exec_s": 29.9,
+ "files": {
+  "tests/test_detector_head_migration.py": 13,
+  "tests/test_legacy_adapters.py": 23,
+  "tests/test_rates.py": 1496,
+  "tests/test_rates_stored.py": 8,
+  "tests/test_sources.py": 301,
+  "tests/validation/test_exosims.py": 4
+ },
+ "lane": "float32",
+ "lowered_kb": {
+  "tests/test_detector_head_migration.py": 31,
+  "tests/test_legacy_adapters.py": 54,
+  "tests/test_rates.py": 5654,
+  "tests/test_rates_stored.py": 119,
+  "tests/test_sources.py": 1589,
+  "tests/validation/test_exosims.py": 16
+ },
+ "programs_total": 1845,
+ "unique_programs": 1571
+}
