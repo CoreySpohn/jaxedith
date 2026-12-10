@@ -17,7 +17,7 @@ import os
 import sys
 from collections.abc import Mapping
 from functools import partial
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
 import equinox as eqx
 import jax
@@ -678,20 +678,6 @@ def _scene_rates_core(
     )(east, north, sources.planets, scene.valid, jnp.arange(time_d.size))
 
 
-def _check_aperture_pixel_response(selected: Any) -> None:
-    """Refuse an installed pixel response, which aperture sums cannot carry.
-
-    The argument is untyped so that a bare instrument reaches ``require_selected``
-    and gets its message, not a type-check error.
-    """
-    ox.require_selected(selected)
-    if selected.detector.pixel_response is not None:
-        raise ValueError(
-            "the analytic rates are aperture sums and the installed pixel response "
-            "acts on detector pixels, so this instrument needs pixel-level rendering"
-        )
-
-
 def planet_exposure_time(
     sources: Sources,
     curves: ox.PerformanceCurves | tuple[ox.PerformanceCurves, ...],
@@ -742,12 +728,8 @@ def planet_exposure_time(
         Continuous live seconds per band, shape ``(W,)``, with NaN and
         ``valid`` False where the target cannot be reached, the read is not
         ``Rates.supported``, or the status word is not admitted.
-
-    Raises:
-        ValueError: If the detector has a pixel response that requires
-            pixel-level rendering.
     """
-    _check_aperture_pixel_response(selected)
+    ox.require_selected(selected)
     record = _rates(
         sources,
         curves,
@@ -818,12 +800,8 @@ def planet_snr(
     Returns:
         S/N per band, shape ``(W,)``, NaN where the read is not
         ``Rates.supported`` or the status word is not admitted.
-
-    Raises:
-        ValueError: If the detector has a pixel response that requires
-            pixel-level rendering.
     """
-    _check_aperture_pixel_response(selected)
+    ox.require_selected(selected)
     record = _rates(
         sources,
         curves,
@@ -902,8 +880,7 @@ def photon_counting_frame_time(
 
     Raises:
         ValueError: If ``rates`` has no ``n_pix``, ``unverified`` is neither
-            ``"reject"`` nor ``"allow"``, or a pixel response is installed and
-            the electrons are raw.
+            ``"reject"`` nor ``"allow"``.
     """
     ox.status_ok(0, unverified=unverified)
     if rates.n_pix is None:
@@ -992,12 +969,6 @@ def _trial_frame_time(rates, detector, conditions, unverified):
         electrons = rates.integrate() if rates.spectral else rates
     if selected and electrons.frame == "raw":
         electrons = detector.detector_frame(electrons, conditions=conditions)
-    if head.pixel_response is not None and electrons.frame != "detector":
-        raise ValueError(
-            "raw electron rates skip the installed pixel response: give a "
-            "SelectedInstrument, or the electrons from "
-            "SelectedInstrument.detector_frame"
-        )
     total = electrons.total()
     pixels = electrons.n_pix
     pixels = pixels.reshape(pixels.shape + (1,) * (total.ndim - pixels.ndim))
