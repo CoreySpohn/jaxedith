@@ -249,14 +249,16 @@ def _scaled(scene, **scales):
 def test_each_flux_scale_scales_its_own_terms_exactly():
     """Fails if a source's scale is applied twice, or reaches another source.
 
-    Basis: the star scale multiplies the planet and the leakage, the zodi scale
-    the local zodi, the disk scale the exozodi, each by exactly its factor
-    (rtol 1e-12, products of float64 scalars) and nothing else.
+    Basis: the star scale multiplies the planet, the leakage and the exozodi
+    (the AYO exozodi scales with its host star), the zodi scale the local zodi,
+    the disk scale the exozodi, each by exactly its factor (rtol 1e-12,
+    products of float64 scalars) and nothing else. The star scale reaches the
+    exozodi through a magnitude round trip, so the float32 lane allows 8 ulps.
     """
     base = _read()
     terms = ("planet", "star_leakage", "local_zodi", "exozodi")
     for source, hit, factor in (
-        ("star", ("planet", "star_leakage"), 2.0),
+        ("star", ("planet", "star_leakage", "exozodi"), 2.0),
         ("zodi", ("local_zodi",), 3.0),
         ("disk", ("exozodi",), 5.0),
     ):
@@ -266,7 +268,7 @@ def test_each_flux_scale_scales_its_own_terms_exactly():
             np.testing.assert_allclose(
                 getattr(rates, name),
                 want * getattr(base, name),
-                rtol=1e-12,
+                rtol=max(1e-12, float(ulps(8, 1.0))),
                 err_msg=f"{source} scale on {name}",
             )
 
