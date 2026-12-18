@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+from contextvars import ContextVar
 from functools import wraps
 
 import pytest
@@ -53,21 +54,42 @@ def pytest_configure(config):
     import jaxedith
     from jaxedith import analytic
 
-    def scoped(fn, mode):
+    in_read = ContextVar("in_jaxedith_read", default=False)
+
+    def entry_point(fn):
         @wraps(fn)
         def call(*args, **kwargs):
-            with jax.numpy_dtype_promotion(mode):
+            token = in_read.set(True)
+            try:
+                with jax.numpy_dtype_promotion("strict"):
+                    return fn(*args, **kwargs)
+            finally:
+                in_read.reset(token)
+
+        return call
+
+    def dependency(fn):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            if not in_read.get():
+                return fn(*args, **kwargs)
+            with jax.numpy_dtype_promotion("standard"):
                 return fn(*args, **kwargs)
 
         return call
 
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
-    for name in jaxedith.__all__:
-        if not name.startswith("_"):
-            checked = scoped(getattr(jaxedith, name), "strict")
-            patch.setattr(jaxedith, name, checked)
-            patch.setattr(analytic, name, checked)
+    for name in (
+        "rates",
+        "scene_rates",
+        "planet_snr",
+        "planet_exposure_time",
+        "photon_counting_frame_time",
+    ):
+        checked = entry_point(getattr(analytic, name))
+        patch.setattr(jaxedith, name, checked)
+        patch.setattr(analytic, name, checked)
 
     # Keep provenance warnings attributed to the caller across the extra frame.
     skip = analytic._skip_frames
@@ -113,5 +135,5 @@ def pytest_configure(config):
     }
     for owner, names in boundaries.items():
         for name in names:
-            patch.setattr(owner, name, scoped(getattr(owner, name), "standard"))
-    patch.setattr(Sources, "star", property(scoped(Sources.star.fget, "standard")))
+            patch.setattr(owner, name, dependency(getattr(owner, name)))
+    patch.setattr(Sources, "star", property(dependency(Sources.star.fget)))
