@@ -50,6 +50,7 @@ from skyscapes.scene import (
 )
 
 import jaxedith
+from jaxedith import analytic
 
 DIAMETER_M = 6.0
 AREA_M2 = 28.0
@@ -190,6 +191,56 @@ def _read(curves=None, scene=None, instrument=None, quadrature=None, **kwargs):
         arguments.pop("north_arcsec"),
         contrast=arguments.pop("contrast"),
     )
+
+
+@pytest.mark.float64_only(reason="mixed float32 and float64 require x64")
+def test_direct_rates_constructor_respects_caller_promotion():
+    """Fails if the diagnostic relaxes strict promotion outside jaxedith."""
+    planet = jnp.ones(1, jnp.float32)
+    pixels = jnp.ones(1, jnp.float64)
+    with jax.numpy_dtype_promotion("strict"):
+        with pytest.raises(jax.dtypes.TypePromotionError):
+            ox.Rates((BAND,), "electron", planet=planet, n_pix=pixels)
+
+
+def test_strict_dtypes_checks_only_owned_arithmetic(pytestconfig, monkeypatch):
+    """Fails if the diagnostic misses a mixed sum or checks it inside a curve."""
+    strict = pytestconfig.getoption("--strict-dtypes")
+    curves = _curves()
+    terms = analytic._terms
+    by_diameter = PerformanceCurves._evaluate_by_diameter
+    visited = set()
+
+    def mixed():
+        return jnp.int32(1) + jnp.float32(2)
+
+    # Probe inside evaluate so its promotion wrapper stays in place.
+    def curve(*args, **kwargs):
+        assert mixed() == 3
+        visited.add("curve")
+        return by_diameter(*args, **kwargs)
+
+    def owned(*args, **kwargs):
+        visited.add("terms")
+        assert mixed() == 3
+        assert not strict, "strict promotion accepted the mixed sum in _terms"
+        return terms(*args, **kwargs)
+
+    monkeypatch.setattr(PerformanceCurves, "_evaluate_by_diameter", curve)
+    monkeypatch.setattr(analytic, "_terms", owned)
+    with jax.numpy_dtype_promotion("standard"):
+        if strict:
+            with pytest.raises(jax.dtypes.TypePromotionError):
+                _read(curves)
+        else:
+            _read(curves)
+        assert visited == {"curve", "terms"}
+        assert mixed() == 3
+
+    # A leaked read context would relax this direct call after the exception.
+    with jax.numpy_dtype_promotion("strict"):
+        with pytest.raises(jax.dtypes.TypePromotionError):
+            curves.evaluate("leakage_density_lod2", 1.0)
 
 
 def _scalar_expectations():
