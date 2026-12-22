@@ -2387,3 +2387,19 @@ def test_radial_reads_refuse_a_disperser():
             jnp.zeros(1),
             resolution=_resolution(_scene(), _quadrature()),
         )
+
+
+def test_radial_reads_refuse_diffusion():
+    """A radial curve cannot supply the redistributed charge."""
+    cu = pytest.importorskip("chargedup")
+    detector = cu.IntegratingDetector(
+        pixel_scale_arcsec=0.01,
+        shape=(8, 8),
+        response=cu.ChargeResponse(4.0),
+        pixel_pitch_um=(10.0, 10.0),
+    )
+    selected = _selected(_instrument().pupil, (), detector)
+    with pytest.raises(NotImplementedError, match="diffusion"):
+        _read(instrument=selected)
+    with pytest.raises(NotImplementedError, match="diffusion"):
+        jaxedith.photon_counting_frame_time(_read(), selected)
