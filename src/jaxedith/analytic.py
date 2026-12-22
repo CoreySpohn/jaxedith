@@ -435,6 +435,7 @@ def _rates(
 ):
     """Body of :func:`rates`; the warning skips this package."""
     ox.require_selected(selected)
+    selected.require_imager()
     if (contrast is None) == (planet is None):
         raise ValueError("give exactly one of contrast and planet")
     per_band, extended = _curves_for_bands(curves, quadrature.bands, scene)
@@ -595,6 +596,7 @@ def scene_rates(
         squared-weight rates in ``variance``.
     """
     ox.require_selected(selected)
+    selected.require_imager()
     per_band, extended = _curves_for_bands(curves, quadrature.bands, scene)
     time_d = jnp.asarray(time_d)
     if time_d.ndim != 1:
@@ -863,6 +865,8 @@ def photon_counting_frame_time(
             ``"reject"`` nor ``"allow"``.
     """
     ox.status_ok(0, unverified=unverified)
+    if isinstance(detector, ox.SelectedInstrument):
+        detector.require_imager()
     if rates.n_pix is None:
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
     batch = rates.batch_shape

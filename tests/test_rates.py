@@ -2357,3 +2357,33 @@ def test_the_read_time_comes_from_sources_and_a_pair_cannot_disagree():
     np.testing.assert_allclose(
         got.exozodi[:, :], every.exozodi[:, :, 0, 1], rtol=float(ulps(16, 1.0))
     )
+
+
+def test_radial_reads_refuse_a_disperser():
+    """A disperser changes both the throughput and the detector footprint."""
+    disperser = ox.LensletDisperser(
+        pitch_m=174e-6,
+        pixsize_m=13e-6,
+        angle_rad=0.0,
+        lam_ref_nm=550.0,
+        pix_per_reselt=2.0,
+        dispersion_coeffs=np.array([100.0, 0.0]),
+        psflet_params=np.array([0.7]),
+        psflet_ref_nm=550.0,
+        grid_kind="square",
+        n_lenslets=1,
+        psflet_kind="gaussian",
+        detector_shape=(8, 8),
+    )
+    selected = _instrument(disperser=disperser)
+    with pytest.raises(NotImplementedError, match="disperser"):
+        _read(instrument=selected)
+    with pytest.raises(NotImplementedError, match="disperser"):
+        jaxedith.scene_rates(
+            _curves(),
+            _scene(),
+            selected,
+            _quadrature(),
+            jnp.zeros(1),
+            resolution=_resolution(_scene(), _quadrature()),
+        )
