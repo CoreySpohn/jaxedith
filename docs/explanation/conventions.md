@@ -43,8 +43,8 @@ of the curve sample span and the separations where the aperture fits inside
 `data_extent_lod`. A scene with a disk or local zodi also requires coverage
 from the band's sky transmission profile. A nonempty interval includes its
 endpoints, with a roundoff allowance of two float32 machine epsilons at each
-endpoint's scale for the radial norm and the angular conversion. Both precision
-lanes use the same float32 grid in arcseconds. Outside support, rates and pixel
+endpoint's scale for the radial norm and the angular conversion. The support test
+uses a float32 grid in arcseconds. Outside support, rates and pixel
 counts are zero, `Rates.supported` is false, and exposure time and S/N are NaN.
 The curves must be measured for the telescope's diameter and the star's angular
 diameter.
@@ -127,11 +127,10 @@ comparison uses contrasts of `1e-6` and `3e-10` at 0.05 arcsec separation.
 The 500–600 and 600–700 nm bands have target S/N of 5 and 7 and frame times
 of 100 and 60 s, respectively, with zero residual fractions and a background
 variance factor of one.
-In float32, the largest differences relative to each band's float64 value
+With explicitly narrowed inputs, the largest differences relative to each band's float64 value
 were `4.51e-7` for exposure time, `1.30e-9` for the planet count rate,
 `2.97e-7` for stellar leakage and `3.93e-7` for the total background
-(leakage plus local and exozodiacal light here), so use float64 when you
-need finer agreement.
+(leakage plus local and exozodiacal light here).
 
 These radial calculations take a sky and hardware without an exposure. They
 predict optical rates for zero electronic pedestal. A signed exposure pedestal

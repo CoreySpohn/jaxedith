@@ -194,7 +194,6 @@ def _read(curves=None, scene=None, instrument=None, quadrature=None, **kwargs):
     )
 
 
-@pytest.mark.float64_only(reason="mixed float32 and float64 require x64")
 def test_direct_rates_constructor_respects_caller_promotion():
     """Fails if the diagnostic relaxes strict promotion outside jaxedith."""
     planet = jnp.ones(1, jnp.float32)
@@ -305,7 +304,7 @@ def test_each_flux_scale_scales_its_own_terms_exactly():
     (the AYO exozodi scales with its host star), the zodi scale the local zodi,
     the disk scale the exozodi, each by exactly its factor (rtol 1e-12,
     products of float64 scalars) and nothing else. The star scale reaches the
-    exozodi through a magnitude round trip, so the float32 lane allows 8 ulps.
+    exozodi through a magnitude round trip, so allow 8 ulps.
     """
     base = _read()
     terms = ("planet", "star_leakage", "local_zodi", "exozodi")
@@ -880,13 +879,13 @@ def test_curve_and_aperture_support_at_float32_neighbors(boundary, limit):
 
 
 @pytest.mark.parametrize("last", [3.1, 3.7])
-def test_support_near_a_rounded_last_sample_is_the_same_in_both_lanes(last):
+def test_support_near_a_rounded_last_sample_is_preserved(last):
     """Lane and entry invariance of the support decision at the last sample.
 
     Basis: the last sample 3.1 lambda/D rounds down in float32, so its float32
     image lies one float32 ULP inside the data; 3.7 rounds up, so its float32
     image lies outside the float64 data by less than one float32 ULP. Both are
-    supported, in both lanes and whether or not the record is a traced
+    supported whether or not the record is a traced
     argument; the two-operation radial allowance carries the second case. A
     relative offset of 2**-20 outside is beyond that allowance and unsupported.
     Exact boolean comparison.
@@ -943,7 +942,6 @@ def test_scene_rates_flag_the_unsupported_planets_and_have_no_nan_gradient():
     assert float(jax.grad(total)(EAST)) == 0.0
 
 
-@pytest.mark.float64_only(reason="Finite-difference gradient reference")
 def test_transformations_are_finite_inside_the_data():
     """Fails if jit, vmap or grad of the read produces a non-finite value.
 
@@ -1122,7 +1120,6 @@ def planet_exposure_inputs():
 
 
 @vv.case("etc-inversion", "code-verification", basis="spike", srq="exposure-time")
-@pytest.mark.float64_only(reason="precision_pair needs x64")
 @pytest.mark.parametrize(
     ("quantity", "bound"),
     [
@@ -1152,7 +1149,7 @@ def test_planet_exposure_precision(planet_exposure_inputs, quantity, bound):
     owners = common[1:]
 
     def read(owners, keywords, exposure, contrast):
-        # The record is rebuilt in each lane from that lane's scene and rule, so
+        # The record is rebuilt from the supplied scene and rule, so
         # its stamps name exactly what it holds and the read is fully verified.
         sources = _sources(owners[1], owners[3])
         with warnings.catch_warnings():
@@ -1421,7 +1418,7 @@ def test_leakage_is_read_at_the_stars_diameter_in_lambda_over_d(diameter_lod):
     spline adds nine operations for its Horner weights and three-term dot
     product, at the scale of the largest absolute log-density. Exponentiation
     converts absolute error there to relative error in the rate. The rows
-    differ by factors of 3 and 10, well above either lane's bound.
+    differ by factors of 3 and 10, well above the bound.
     """
     curves = _diameter_curves()
     base = _star_leakage(curves, 0.0)
@@ -1443,7 +1440,6 @@ def test_leakage_is_read_at_the_stars_diameter_in_lambda_over_d(diameter_lod):
         assert float(rates.star_leakage[0, 0]) > float(base.star_leakage[0, 0])
 
 
-@pytest.mark.float64_only(reason="Finite-difference gradient reference")
 def test_leakage_gradient_in_the_star_diameter():
     """Fails if the star's size cannot be differentiated through the rates.
 
@@ -1975,8 +1971,8 @@ def _target_scene(k):
 
 
 # Observed maximum relative differences between the compiled and eager reads over
-# the 150-target yield set (12 epochs), in ulps of the lane's precision: rates 66
-# (float32) and 68 (float64), exposure time 125 and 140. XLA fuses and contracts
+# the 150-target yield set (12 epochs), in float64 ulps: rates 68,
+# exposure time 140. XLA fuses and contracts
 # multiply-adds in the compiled program; no sum is reordered. Each bound is about
 # four times the largest observed.
 def _per_trial(fn, record):
@@ -2012,7 +2008,7 @@ def test_compiled_scene_rates_equal_the_eager_read_over_a_target_set():
     disabled. The only change is compilation, which may contract multiply-adds
     with no sum reordered, so the bound is ``ulps(256, x)`` on each rate and
     ``ulps(512, x)`` on the exposure time to SNR 7, about four times the
-    largest difference seen over a 150-target set in each lane.
+    largest difference seen over a 150-target set.
 
     This test compares one code path with itself, so it cannot catch a wrong
     physics term: a dropped factor changes both sides alike. It detects only

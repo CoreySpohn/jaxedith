@@ -1,4 +1,4 @@
-"""Stored aperture rates: every field of ``Rates`` on fixed cases, in both lanes.
+"""Stored aperture rates: every field of ``Rates`` on fixed cases in float64.
 
 The cases are the scalar read with a contrast and with a planet flux, a scene
 without extended sources and a star of finite diameter, per-band curves with a
@@ -7,8 +7,7 @@ over two planets, two bands and three epochs. Each stores the planet, star
 leakage, local zodi, exozodi and thermal rates, the pixel count and the support
 flag of the record and of its squared-weight ``variance``.
 
-Regenerate one lane's values by running this file under that lane with
-``JAXEDITH_REGEN_GOLDEN=1``; the other lane's keys stay as they are.
+Regenerate by running this file with ``JAXEDITH_REGEN_GOLDEN=1``.
 """
 
 from pathlib import Path
@@ -156,10 +155,6 @@ def _leaves(record):
     return out
 
 
-# tol: algorithm, 4x the Linux maximum of the stored rates (17.8 ulps float32)
-_STORED_ULPS = {"float32": 72, "float64": 64}
-
-
 @pytest.mark.medium
 def test_rates_match_the_stored_values(precision):
     """Fails if any field of ``Rates`` departs from the stored read of a case.
@@ -169,10 +164,9 @@ def test_rates_match_the_stored_values(precision):
     to ``PeakUlps(n)``: the stored values are the output of one machine and a
     different platform vectorizes the same products differently, so a few
     roundings of the final products are allowed. The Mac difference
-    measures exactly zero in both lanes. The Linux runner's worst key
-    (``bands_supported/mean.local_zodi``) differs by 17.8 roundings in float32 and
-    1.8 in float64, so ``n`` is 72 in float32 (four times 17.8, rounded up) and
-    stays 64 in float64 (four times 1.8 is below it). The cases cover both
+    measures exactly zero. The Linux runner's worst key
+    (``bands_supported/mean.local_zodi``) differs by 1.8 roundings, well
+    inside the 64 ULP bound. The cases cover both
     inputs for the planet, scenes with and without extended light, a finite
     stellar diameter, per-band curves, warm emission, a planet outside the
     support, the scene read over planets, bands and epochs, and a scene whose
@@ -186,5 +180,5 @@ def test_rates_match_the_stored_values(precision):
         for name, build in CASES.items()
         for key, leaf in _leaves(build()).items()
     }
-    bound = PeakUlps(_STORED_ULPS[np.dtype(precision).name])
+    bound = PeakUlps(64)
     stored_reference(STORED, precision, values, bound, "JAXEDITH_REGEN_GOLDEN")
