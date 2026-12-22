@@ -5,6 +5,7 @@ import inspect
 import pathlib
 import warnings
 
+import chargedup as cu
 import equinox as eqx
 import ineedvalidation as vv
 import jax
@@ -2408,7 +2409,6 @@ def test_radial_reads_refuse_a_disperser():
 
 def test_radial_reads_refuse_diffusion():
     """A radial curve cannot supply the redistributed charge."""
-    cu = pytest.importorskip("chargedup")
     detector = cu.IntegratingDetector(
         pixel_scale_arcsec=0.01,
         shape=(8, 8),
