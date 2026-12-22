@@ -569,9 +569,11 @@ def scene_rates(
     ``time_d`` has shape ``(T,)``, days from the scene epoch, and the returned
     ``Rates`` has the band and node axes leading and the batch axes trailing.
     Fields have shape ``(W, Q, K, T)``, ``n_pix`` has shape ``(W, K, T)``, and
-    ``variance`` holds the squared-weight rates. Pass it to
-    ``optixstuff.snr`` or ``optixstuff.exposure_time``, which return one value
-    per band, planet and time. A planet with ``scene.valid`` False reads zero
+    ``variance`` holds the squared-weight rates. Map ``optixstuff.snr`` or
+    ``optixstuff.exposure_time`` over the last two axes with nested
+    ``jax.vmap`` calls. Keep the quadrature and shared field term unmapped in
+    both records so each call receives one scalar status word. See the README
+    for the axis specification. A planet with ``scene.valid`` False reads zero
     in every field, so its exposure time is invalid, not a number. A scene with
     a batch of systems is not read; map this function over them. A scene with
     lit field point sources or field galaxies is refused, as in :func:`rates`.

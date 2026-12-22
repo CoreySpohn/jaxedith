@@ -147,21 +147,30 @@ over the planets and the times that reads `scene.sources` once outside the map, 
 `coronagraphoto.scene_aperture_rates`, so the two reads swap:
 
 ```python notest
+import equinox as eqx
+import jax
+import jaxedith
+import optixstuff as ox
+
 record = jaxedith.scene_rates(
-    curves,
-    scene,
-    selected,
-    quadrature,
-    time_d,
-    resolution=resolution,
-)  # time_d: (T,) days; fields (W, Q, K, T), n_pix (W, K, T)
-time = ox.exposure_time(
-    one_trial,
-    selected.detector,
-    7.0,
-    frame_time_s=frame_time_s,
-    post_processing=post_processing,
-)  # one time per band; vmap it over the K and T axes of record
+    curves, scene, selected, quadrature, time_d, resolution=resolution
+)
+axes = jax.tree.map(lambda _: -1, record)
+axes = eqx.tree_at(
+    lambda r: (r.quadrature, r.field_sources,
+               r.variance.quadrature, r.variance.field_sources),
+    axes, (None, None, None, None),
+)
+
+def solve(trial):
+    return ox.exposure_time(
+        trial, selected.detector, 7.0, frame_time_s=10.0,
+        post_processing=ox.PostProcessing(background_variance_factor=1.0),
+    )
+
+per_planet = jax.vmap(solve, in_axes=(axes,), out_axes=-1)
+time = jax.vmap(per_planet, in_axes=(axes,), out_axes=-1)(record)
+# time.time_s and time.valid have shape (W, K, T), time.status has shape (K, T).
 ```
 
 A `Rates` is one trial with a scalar status word, so a detector method or `optixstuff.snr` and

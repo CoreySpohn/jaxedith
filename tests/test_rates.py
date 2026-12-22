@@ -2093,6 +2093,23 @@ def test_batched_rates_reach_the_detector_one_trial_at_a_time():
     status = _per_trial(lambda trial: detector.electrons(trial).status, flagged)
     np.testing.assert_array_equal(status, word)
 
+    def solve(trial):
+        return ox.exposure_time(
+            trial,
+            detector,
+            7.0,
+            frame_time_s=10.0,
+            post_processing=ox.PostProcessing(background_variance_factor=1.0),
+        )
+
+    with pytest.raises(ValueError, match="scalar trial word"):
+        solve(record)
+    mapped = _per_trial(solve, flagged)
+    assert mapped.time_s.shape == (2, *batch)
+    np.testing.assert_array_equal(mapped.status, word)
+    assert not mapped.valid[:, 0, 1].any()
+    assert mapped.valid[:, 0, 0].all()
+
 
 def test_photon_counting_frame_time_maps_a_batched_record_over_its_trials():
     """Fails if a scene read gives a different frame time than its scalar reads.
