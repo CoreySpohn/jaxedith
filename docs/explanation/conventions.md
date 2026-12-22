@@ -133,6 +133,12 @@ were `4.51e-7` for exposure time, `1.30e-9` for the planet count rate,
 (leakage plus local and exozodiacal light here), so use float64 when you
 need finer agreement.
 
+These radial calculations take a sky and hardware without an exposure. They
+predict optical rates for zero electronic pedestal. A signed exposure pedestal
+cannot be inferred from the scene, the instrument or the wavelength nodes.
+For a calibrated image with a pedestal, use a detector model with an explicit
+electronic offset.
+
 ## Every planet of a scene
 
 `jaxedith.scene_rates(curves, scene, selected, quadrature, time_d, *, resolution)`
