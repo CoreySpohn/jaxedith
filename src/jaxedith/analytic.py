@@ -15,7 +15,6 @@ light of field point sources or field galaxies, so a scene that carries any
 
 import os
 import sys
-from collections.abc import Mapping
 from functools import partial
 from typing import Literal, NamedTuple
 
@@ -691,7 +690,6 @@ def planet_exposure_time(
     target_snr: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
-    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> ox.ExposureTime:
     """Return the live time reaching ``target_snr`` for one planet.
@@ -701,10 +699,8 @@ def planet_exposure_time(
     planets are not read (:func:`scene_rates` reads all of them). It is
     ``optixstuff.exposure_time(rates(...), selected, target_snr,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    conditions=conditions, unverified=unverified)`` and does no arithmetic
-    of its own. The rates pass through the instrument's ``detector_frame``,
-    which applies installed pixel records and contributes their status words
-    to the ``unverified`` policy.
+    unverified=unverified)`` and does no arithmetic
+    of its own.
 
     Args:
         sources: As in :func:`rates`.
@@ -719,8 +715,6 @@ def planet_exposure_time(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
-        conditions: Exposure coordinates in raw units, one scalar per coordinate
-            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.exposure_time``.
 
@@ -747,7 +741,6 @@ def planet_exposure_time(
         target_snr,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
-        conditions=conditions,
         unverified=unverified,
     )
 
@@ -765,7 +758,6 @@ def planet_snr(
     time_s: ArrayLike,
     frame_time_s: ArrayLike,
     post_processing: ox.PostProcessing,
-    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return one planet's S/N per band after ``time_s`` live seconds.
@@ -774,10 +766,8 @@ def planet_snr(
     ``contrast``; the scene's other planets are not read. It is
     ``optixstuff.snr(rates(...), selected, time_s,
     frame_time_s=frame_time_s, post_processing=post_processing,
-    conditions=conditions, unverified=unverified)`` and does no arithmetic
-    of its own. The rates pass through the instrument's ``detector_frame``,
-    which applies installed pixel records and contributes their status words
-    to the ``unverified`` policy.
+    unverified=unverified)`` and does no arithmetic
+    of its own.
 
     Args:
         sources: As in :func:`rates`.
@@ -792,8 +782,6 @@ def planet_snr(
         frame_time_s: Seconds per detector frame, a scalar or shape ``(W,)``.
         post_processing: Residual fractions and background variance factor of
             the speckle and exozodi subtraction.
-        conditions: Exposure coordinates in raw units, one scalar per coordinate
-            in the installed pixel record domains.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static, passed to ``optixstuff.snr``.
 
@@ -819,7 +807,6 @@ def planet_snr(
         time_s,
         frame_time_s=frame_time_s,
         post_processing=post_processing,
-        conditions=conditions,
         unverified=unverified,
     )
 
@@ -835,7 +822,6 @@ def photon_counting_frame_time(
         | ox.SelectedInstrument
     ),
     *,
-    conditions: Mapping[str, ArrayLike] | None = None,
     unverified: Literal["reject", "allow"] = "reject",
 ) -> Array:
     """Return the photon-counting frame time per band, shape ``(W, *batch)`` seconds.
@@ -852,10 +838,8 @@ def photon_counting_frame_time(
     ``jax.vmap`` of the calculator over the batch axes.
 
     With a selected instrument the electrons pass through its
-    ``detector_frame``, which applies the installed pixel records and pixel
-    response and merges their words; raw electrons are refused when a pixel
-    response is installed, as ``optixstuff.exposure_time`` refuses them. The
-    frame time drops the status word, so the policy is applied here
+    ``detector_frame``. The frame time drops the status word, so the policy
+    is applied here
     (``optixstuff.status_ok``): a fatal bit gives NaN under either policy, an
     unverified bit gives NaN under ``"reject"`` and the cadence of the model
     under ``"allow"``.
@@ -866,10 +850,6 @@ def photon_counting_frame_time(
             can be scalar, per band, or supplied for each aperture.
         detector: Frame-plan detector whose yield converts photon rates to
             electrons, or a selected instrument holding one.
-        conditions: Exposure coordinates in raw units, one scalar per coordinate
-            in the installed pixel record domains, shared by every trial of a
-            batched record (map the calculator for conditions per trial).
-            Ignored with a bare detector.
         unverified: ``"reject"`` (default) or ``"allow"``, keyword-only and
             static.
 
@@ -887,7 +867,7 @@ def photon_counting_frame_time(
         raise ValueError("rates must carry n_pix, the aperture's pixel count")
     batch = rates.batch_shape
     if not batch:
-        return _trial_frame_time(rates, detector, conditions, unverified)
+        return _trial_frame_time(rates, detector, unverified)
     # A Rates is one trial with a scalar status word, so the detector methods
     # that rebuild one run per trial, mapped over the trailing batch axes that
     # scene_rates returns. n_pix, scalar or per band, is broadcast to them.
@@ -914,7 +894,6 @@ def photon_counting_frame_time(
     mapped = partial(
         _trial_frame_time,
         detector=detector,
-        conditions=conditions,
         unverified=unverified,
     )
     for _ in batch:
@@ -959,7 +938,7 @@ def _trial_axes(rates):
     return axes
 
 
-def _trial_frame_time(rates, detector, conditions, unverified):
+def _trial_frame_time(rates, detector, unverified):
     """Return the frame time of one trial, shape ``(W, ...)`` seconds."""
     selected = isinstance(detector, ox.SelectedInstrument)
     head = detector.detector if selected else detector
@@ -968,7 +947,7 @@ def _trial_frame_time(rates, detector, conditions, unverified):
     else:
         electrons = rates.integrate() if rates.spectral else rates
     if selected and electrons.frame == "raw":
-        electrons = detector.detector_frame(electrons, conditions=conditions)
+        electrons = detector.detector_frame(electrons)
     total = electrons.total()
     pixels = electrons.n_pix
     pixels = pixels.reshape(pixels.shape + (1,) * (total.ndim - pixels.ndim))
