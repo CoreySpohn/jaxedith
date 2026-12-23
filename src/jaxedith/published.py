@@ -16,7 +16,7 @@ from coronagraphoto.ideal_aperture import ideal_counts
 from hwoutils.constants import d2s
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.leaves import as_float_leaf, is_concrete, require_range
-from hwoutils.status import OUT_OF_CALIBRATION_DOMAIN
+from hwoutils.status import BLUR_LEFT_OUT, OUT_OF_CALIBRATION_DOMAIN
 from jax import Array
 from jax.typing import ArrayLike
 from optixstuff.optics import AbstractOptics
@@ -277,7 +277,9 @@ def counts(
 
     Returns:
         The sums. Outside the inner and outer working angles every answer is NaN, with
-        ``OUT_OF_CALIBRATION_DOMAIN``.
+        ``OUT_OF_CALIBRATION_DOMAIN``. ``BLUR_LEFT_OUT`` marks a detector whose pixels
+        spread charge or couple: published numbers do not say how much of the planet
+        leaves the core that way. All pixels have the flat of the middle one.
 
     Raises:
         TypeError: For optics that make images.
@@ -307,6 +309,8 @@ def _counts(ready, offset_arcsec, subtraction):
     throughput, area, leaked, sky = design.at(separation)
     held = (separation >= design.iwa_lod) & (separation <= design.owa_lod)
     status = jnp.where(held, 0, OUT_OF_CALIBRATION_DOMAIN)
+    if detector.margin_px > 0:
+        status = status | BLUR_LEFT_OUT
 
     # The core is in the drawing. On the sky a wider mirror makes it smaller.
     omega_sr = area * arcsec_to_rad(lod_arcsec) ** 2 / ready.magnified(1.0) ** 2

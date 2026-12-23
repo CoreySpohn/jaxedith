@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from chargedup import ChargeResponse, InterpixelCapacitance
 from chargedup import IntegratingDetector as Hardware
 from chargedup.integration import IntegratingDetector
 from coronagraphoto.aperture_counts import (
@@ -19,7 +20,7 @@ from coronagraphoto.aperture_counts import (
 from coronagraphoto.exposure import Exposure, prepare
 from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.constants import arcsec2rad, c, h, k_B
-from hwoutils.status import OUT_OF_CALIBRATION_DOMAIN, is_unknown
+from hwoutils.status import BLUR_LEFT_OUT, OUT_OF_CALIBRATION_DOMAIN, is_unknown
 from optixstuff import FramePlan, Pointing
 from optixstuff.aperture_table import IdealCircle
 from optixstuff.grids import Frame, PixelGrid
@@ -160,7 +161,7 @@ def test_a_smaller_mirror_brings_the_planet_inside_the_working_angle():
         assert jaxedith.counts(here, place, NOISY).status == status
 
 
-def live_optic():
+def live_optic(**spread):
     """A toy coronagraph behind half of the light, a warm mirror and a noisy chip."""
     optics = ToyCoronagraph(BAND, 6.5, 12 * LOD, stop=0.75, order=48)
     hardware = Hardware(
@@ -171,6 +172,7 @@ def live_optic():
         clock_induced_charge_e_per_pixel_frame=1e-2,
         read_noise_e_rms=1.5,
         excess_noise_factor_sq=1.0,
+        **spread,
     )
     return optics, IntegratingDetector(hardware, 2)
 
@@ -325,6 +327,29 @@ def test_what_published_numbers_cannot_answer_is_refused():
     far = jaxedith.counts(numbers, jnp.array([11 * LOD, 0.0]), NOISY)
     assert far.status == OUT_OF_CALIBRATION_DOMAIN
     assert jnp.isnan(far.visit_time_s(jnp.ones(2), 7.0))
+
+
+@pytest.mark.parametrize(
+    "spread",
+    [
+        {
+            "response": ChargeResponse(4.0, max_sigma_um=4.0),
+            "pixel_pitch_um": (10.0, 10.0),
+        },
+        {"ipc": InterpixelCapacitance([[0, 0.01, 0], [0.01, 0, 0.01], [0, 0.01, 0]])},
+    ],
+    ids=["diffusion", "coupling"],
+)
+def test_a_detector_that_spreads_charge_is_marked(spread):
+    """Fails if an answer hides that the planet's charge leaves the core."""
+    _, detector = live_optic()
+    design = jaxedith.PublishedCoronagraph(**NUMBERS, core_contrast=1e-10)
+    place = jnp.array([3 * LOD, 0.0])
+    sharp = jaxedith.counts(ready(design, detector), place, NOISY)
+    blurred = live_optic(**spread)[1]
+    marked = jaxedith.counts(ready(design, blurred), place, NOISY)
+    assert sharp.status == 0 and marked.status == BLUR_LEFT_OUT
+    np.testing.assert_allclose(marked.background, sharp.background, rtol=1e-12)
 
 
 def test_the_noise_is_that_of_coronagraphoto(monkeypatch):
