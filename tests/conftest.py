@@ -3,7 +3,6 @@
 import importlib.util
 import os
 
-import pytest
 from hypothesis import settings
 from jaxtyping import install_import_hook
 

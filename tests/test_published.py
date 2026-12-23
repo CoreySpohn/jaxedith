@@ -236,7 +236,7 @@ def test_each_statement_of_starlight_gives_its_own_share():
     ids=["none", "two", "no-peak", "stray-peak"],
 )
 def test_starlight_without_a_stated_convention_is_refused(starlight):
-    with pytest.raises(ValueError, match="starlight|peak_throughput_lod2"):
+    with pytest.raises(ValueError, match=r"starlight|peak_throughput_lod2"):
         jaxedith.PublishedCoronagraph(**NUMBERS, **starlight)
 
 

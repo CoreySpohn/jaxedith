@@ -121,9 +121,7 @@ class PublishedCoronagraph(AbstractOptics):
             )
         self.starlight_as = given[0]
         if (peak_throughput_lod2 is None) == (given[0] == "peak_contrast"):
-            raise ValueError(
-                "peak_throughput_lod2 goes with peak_contrast, and only it"
-            )
+            raise ValueError("peak_throughput_lod2 goes with peak_contrast only")
         separation = as_float_leaf(jnp.atleast_1d(jnp.asarray(separation_lod)))
         if separation.ndim != 1:
             raise ValueError("separation_lod must be a list of separations")
