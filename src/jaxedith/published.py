@@ -191,9 +191,9 @@ class PublishedCoronagraph(AbstractOptics):
         return as_float_leaf(floor_contrast) / raw
 
     @property
-    def support(self) -> None:
-        """No image, so no reach of light."""
-        return None
+    def support(self):
+        """Refuse: without an image there is no reach of light."""
+        raise NotImplementedError(_NO_IMAGE)
 
     @property
     def varies_with_wavelength(self) -> bool:
