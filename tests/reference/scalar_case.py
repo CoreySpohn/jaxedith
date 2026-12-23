@@ -18,7 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 from chargedup import IntegratingDetector as Hardware
 from chargedup.integration import IntegratingDetector
-from coronagraphoto.aperture_counts import Subtraction
+from coronagraphoto.aperture_counts import BACKGROUND, Subtraction
 from coronagraphoto.exposure import Exposure, prepare
 from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
@@ -34,6 +34,7 @@ import jaxedith
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 CM2_PER_M2 = 1e4
+DARK = BACKGROUND.index("dark")
 # The planet is read in photons; the disk and zodi radiances are per steradian.
 SR_PER_ARCSEC2 = float(arcsec_to_rad(1.0)) ** 2
 
@@ -276,7 +277,7 @@ class ScalarCase:
         the scalar codes print as the detector term.
         """
         here, _ = self.counts(frame_time_s, **keywords)
-        return float(here.background[1, 5] + here.read[1]) / frame_time_s
+        return float(here.background[1, DARK] + here.read[1]) / frame_time_s
 
     def exposure_time(self, snr, frame_time_s, **keywords):
         """Continuous live time at ``snr``, with the post-processing arguments."""
