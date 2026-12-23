@@ -13,14 +13,13 @@ import numpy as np
 from coronagraphoto.aperture_counts import Counts, Subtraction
 from coronagraphoto.exposure import PreparedExposure
 from coronagraphoto.ideal_aperture import ideal_counts
-from hwoutils.constants import d2s
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.leaves import as_float_leaf, is_concrete, require_range
 from hwoutils.status import BLUR_LEFT_OUT, OUT_OF_CALIBRATION_DOMAIN
 from jax import Array
 from jax.typing import ArrayLike
 from optixstuff.optics import AbstractOptics
-from skyscapes.light import background, sources
+from skyscapes.light import background, disk_radiance, sources
 
 _Curve = ArrayLike | list | tuple
 _NO_IMAGE = "published numbers make no image: take optics that do"
@@ -241,13 +240,6 @@ def _require_followed(ready: PreparedExposure) -> None:
     for what, fault in faults.items():
         if fault:
             raise ValueError(f"published numbers cannot follow {what}")
-    if ready.scene.disk is not None and any(
-        read.path == "star" for read in ready.scene.spectral_reads()
-    ):
-        raise NotImplementedError(
-            "a disk around a tabulated star needs the calibration of an image: give "
-            "the star as a smooth model, or take coronagraphoto's images"
-        )
 
 
 def counts(
@@ -259,7 +251,7 @@ def counts(
 
         ready = coronagraphoto.prepare(sky, observatory, exposure)
         seen = skyscapes.light.sources(
-            ready.scene, ready.instrument.rule, ready.start_s, ready.stop_s
+            ready.scene, ready.passband, ready.start_s, ready.stop_s
         )
         here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
         time_s = here.visit_time_s(seen.flux[1], snr=7.0)
@@ -294,7 +286,7 @@ def counts(
 def _counts(ready, offset_arcsec, subtraction):
     scene, instrument, detector = ready.scene, ready.instrument, ready.detector
     telescope, plan, rule = ready.telescope, ready.plan, instrument.rule
-    design, nodes = instrument.optics, rule.nodes_nm
+    design, passband = instrument.optics, ready.passband
     offset_arcsec = eqx.error_if(
         offset_arcsec,
         jnp.any(ready.pointing.offset_mas != 0),
@@ -319,29 +311,21 @@ def _counts(ready, offset_arcsec, subtraction):
     per_flux = per_flux * plan.live_time_s
     middle = (ready.start_s + ready.stop_s) / 2
 
-    star = sources(scene, rule, ready.start_s, ready.stop_s).flux[0]
+    star = sources(scene, passband, ready.start_s, ready.stop_s).flux[0]
     star = leaked * jnp.sum(per_flux * star)
     even = omega_sr * per_flux
     disk = local = thermal = jnp.zeros(())
     if scene.disk is not None:
-        radiance = scene.disk.photon_radiance_at(
-            nodes,
-            middle / d2s,
-            east,
-            north,
-            star=scene.star,
-            dist_pc=scene.dist_pc,
-            inclination_deg=scene.midplane_inc_deg,
-            position_angle_deg=scene.midplane_position_angle_deg,
-        )
+        radiance = disk_radiance(scene, passband, middle, offset_arcsec)
         disk = sky * jnp.sum(even * radiance)
     if scene.local_zodi is not None:
-        local = sky * jnp.sum(even * background(scene, rule, middle))
+        local = sky * jnp.sum(even * background(scene, passband, middle))
     # What is ahead of the coronagraph passes its mask, what is behind it does not.
     for one in telescope.warm_surfaces.values():
-        thermal = thermal + sky * jnp.sum(even * one.photon_radiance(nodes))
+        glow = passband.moments(one.photon_radiance)
+        thermal = thermal + sky * jnp.sum(even * glow)
     for one in instrument.warm_surfaces.values():
-        thermal = thermal + jnp.sum(even * one.photon_radiance(nodes))
+        thermal = thermal + jnp.sum(even * passband.moments(one.photon_radiance))
 
     pixels = area * lod_arcsec**2 / detector.grid.pixel_area
     light = jnp.stack((star, jnp.zeros(()), disk, local, thermal)) / pixels

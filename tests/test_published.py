@@ -127,8 +127,10 @@ def test_time_against_the_mirror_by_hand(diameter_m):
     star = seen * 100.0e4 * 1e-10 * 2.0
     sky = seen * 1.0e4 * omega_arcsec2 * 0.6
     local, disk = sky * 1e-5, sky * 3e-5 * (1 + SLOPE * 0.1)
-    nm = 500e-9
-    planck = 2 * c / nm**4 / math.expm1(h * c / (nm * k_B * WARM_K)) * 1e-9
+    # The glow is the mean over the band, 450 to 550 nm, and not its middle.
+    unit, weight = np.polynomial.legendre.leggauss(12)
+    m = (500 + 50 * unit) * 1e-9
+    planck = 2 * c / m**4 / np.expm1(h * c / (m * k_B * WARM_K)) * 1e-9 @ weight / 2
     even = seen * omega_arcsec2 * arcsec2rad**2 * planck
     thermal = even * (0.6 * EMISSIVITY[0] + EMISSIVITY[1])
     dark = 8.0 * (3e-5 + 1e-3 / frame_s + 0.5**2 / frame_s)

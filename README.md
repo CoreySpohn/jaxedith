@@ -101,7 +101,7 @@ exposure = Exposure(
 ready = prepare({"star": scene}, observatory, exposure)
 
 # 3. The counts at the planet's place, and the time of a visit.
-seen = sources(ready.scene, ready.instrument.rule, ready.start_s, ready.stop_s)
+seen = sources(ready.scene, ready.passband, ready.start_s, ready.stop_s)
 subtraction = Subtraction(
     star_residual=design.residual_share(1e-12, 3.0),
     disk_residual=0.0,
