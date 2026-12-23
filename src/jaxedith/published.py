@@ -1,0 +1,350 @@
+"""A coronagraph known only by its published numbers, and the counts it gives.
+
+:class:`PublishedCoronagraph` is the optics of an instrument, so the telescope, the
+instrument, the observatory and the exposure are those that an image is made from.
+:func:`counts` returns the :class:`~coronagraphoto.aperture_counts.Counts` that an
+image gives, which answer for the signal to noise ratio and the time of a visit. This
+package has no noise law of its own.
+"""
+
+import equinox as eqx
+import jax.numpy as jnp
+import numpy as np
+from coronagraphoto.aperture_counts import Counts, Subtraction
+from coronagraphoto.exposure import PreparedExposure
+from coronagraphoto.ideal_aperture import ideal_counts
+from hwoutils.constants import d2s
+from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
+from hwoutils.leaves import as_float_leaf, is_concrete, require_range
+from hwoutils.status import OUT_OF_CALIBRATION_DOMAIN
+from jax import Array
+from jax.typing import ArrayLike
+from optixstuff.optics import AbstractOptics
+from skyscapes.light import background, sources
+
+_Curve = ArrayLike | list | tuple
+_NO_IMAGE = "published numbers make no image: take optics that do"
+
+
+class PublishedCoronagraph(AbstractOptics):
+    """The curves of a coronagraph as a paper or a yield code states them.
+
+    Every curve is one number, or one for each entry of ``separation_lod``, read
+    linearly between them. lambda/D is that of the centre of the instrument's band and
+    of ``diameter_m``, the diameter that the publisher divided by. A share of starlight
+    is stated in exactly one of three ways, since the codes of the field differ.
+
+    The star is on the mask, and its size is that for which the numbers were worked
+    out. They hold at every wavelength of the band.
+
+    Attributes:
+        separation_lod: Separations of the curves from the star, shape (N,), rising.
+        core_throughput: Share of the planet's photons on the telescope's
+            ``area_m2`` that land in the core, mask and stops counted, mirrors,
+            filters and detector not.
+        core_area_lod2: Solid angle of the core, in (lambda/D)^2.
+        sky_transmission: What an even sky gives through mask and stops over what it
+            would give without them.
+        starlight: The curve of starlight as stated, see ``starlight_as``.
+        peak_throughput_lod2: Peak of the planet's image, as a share of its photons per
+            (lambda/D)^2, for ``peak_contrast``, else zero.
+        iwa_lod: Smallest separation that the numbers hold at.
+        owa_lod: Largest one.
+        diameter_m: Diameter in lambda/D, in m.
+        starlight_as: ``"intensity_lod2"``, ``"core_contrast"`` or ``"peak_contrast"``.
+        basis: Where the numbers come from, for a person to read.
+    """
+
+    separation_lod: Array
+    core_throughput: Array
+    core_area_lod2: Array
+    sky_transmission: Array
+    starlight: Array
+    peak_throughput_lod2: Array
+    iwa_lod: Array
+    owa_lod: Array
+    diameter_m: float = eqx.field(static=True)
+    starlight_as: str = eqx.field(static=True)
+    basis: str = eqx.field(static=True)
+
+    def __init__(
+        self,
+        *,
+        separation_lod: _Curve,
+        core_throughput: _Curve,
+        core_area_lod2: _Curve,
+        sky_transmission: _Curve,
+        diameter_m: float,
+        basis: str,
+        intensity_lod2: _Curve | None = None,
+        core_contrast: _Curve | None = None,
+        peak_contrast: _Curve | None = None,
+        peak_throughput_lod2: _Curve | None = None,
+        iwa_lod: _Curve | None = None,
+        owa_lod: _Curve | None = None,
+    ):
+        """Take the curves, with the starlight stated in exactly one way.
+
+        Args:
+            separation_lod: See the attributes.
+            core_throughput: See the attributes.
+            core_area_lod2: See the attributes.
+            sky_transmission: See the attributes.
+            diameter_m: See the attributes.
+            basis: See the attributes.
+            intensity_lod2: Starlight per (lambda/D)^2 as a share of all the star's
+                photons on the telescope (the ``I_star`` of AYO, pyEDITH's ``Istar``
+                over its pixel's area).
+            core_contrast: Starlight in the core over ``core_throughput``
+                (EXOSIMS).
+            peak_contrast: Surface brightness of the starlight over that at the peak
+                of a planet's image (the raw contrast of AYO).
+            peak_throughput_lod2: That peak, needed with ``peak_contrast``.
+            iwa_lod: Smallest separation, or the first of ``separation_lod``.
+            owa_lod: Largest one, or the last of ``separation_lod``.
+
+        Raises:
+            ValueError: For none or several statements of the starlight, a peak
+                contrast without the peak, curves of another length, or a value that
+                no coronagraph has.
+        """
+        stated = {
+            "intensity_lod2": intensity_lod2,
+            "core_contrast": core_contrast,
+            "peak_contrast": peak_contrast,
+        }
+        given = [name for name, value in stated.items() if value is not None]
+        if len(given) != 1:
+            raise ValueError(
+                f"state the starlight in one way, one of {', '.join(stated)}: got "
+                f"{', '.join(given) or 'none'}"
+            )
+        self.starlight_as = given[0]
+        if (peak_throughput_lod2 is None) == (given[0] == "peak_contrast"):
+            raise ValueError(
+                "peak_throughput_lod2 goes with peak_contrast, and only it"
+            )
+        separation = as_float_leaf(jnp.atleast_1d(jnp.asarray(separation_lod)))
+        if separation.ndim != 1:
+            raise ValueError("separation_lod must be a list of separations")
+        if is_concrete(separation) and np.any(np.diff(np.asarray(separation)) <= 0):
+            raise ValueError("separation_lod must rise")
+
+        def curve(name, value, high=np.inf):
+            value = as_float_leaf(value)
+            if value.ndim and value.shape != separation.shape:
+                raise ValueError(f"{name} must be one number or match separation_lod")
+            require_range(name, value, 0.0, high)
+            return jnp.broadcast_to(value, separation.shape)
+
+        self.separation_lod = separation
+        self.core_throughput = curve("core_throughput", core_throughput, 1.0)
+        self.core_area_lod2 = curve("core_area_lod2", core_area_lod2)
+        self.sky_transmission = curve("sky_transmission", sky_transmission, 1.0)
+        self.starlight = curve(given[0], stated[given[0]])
+        peak = 0.0 if peak_throughput_lod2 is None else peak_throughput_lod2
+        self.peak_throughput_lod2 = curve("peak_throughput_lod2", peak)
+        self.iwa_lod = as_float_leaf(separation[0] if iwa_lod is None else iwa_lod)
+        self.owa_lod = as_float_leaf(separation[-1] if owa_lod is None else owa_lod)
+        if not diameter_m > 0:
+            raise ValueError("diameter_m must be positive")
+        self.diameter_m = float(diameter_m)
+        if not isinstance(basis, str) or not basis.strip():
+            raise ValueError("basis must say where the numbers come from")
+        self.basis = basis
+
+    def at(self, separation_lod: ArrayLike) -> tuple[Array, Array, Array, Array]:
+        """Return the throughput, core area, starlight and sky at one separation.
+
+        The starlight is the share of the star's photons that lands in the core.
+        """
+
+        def read(values):
+            return jnp.interp(separation_lod, self.separation_lod, values)
+
+        throughput, area = read(self.core_throughput), read(self.core_area_lod2)
+        leaked = read(self.starlight)
+        if self.starlight_as == "intensity_lod2":
+            leaked = leaked * area
+        elif self.starlight_as == "core_contrast":
+            leaked = leaked * throughput
+        else:
+            leaked = leaked * read(self.peak_throughput_lod2) * area
+        return throughput, area, leaked, read(self.sky_transmission)
+
+    def residual_share(
+        self, floor_contrast: ArrayLike, separation_lod: ArrayLike
+    ) -> Array:
+        """Turn a noise floor stated as a contrast into ``star_residual``.
+
+        Args:
+            floor_contrast: The floor, in the same way as this design states the
+                starlight.
+            separation_lod: Where the planet is.
+
+        Returns:
+            The floor as a share of the starlight in the core.
+        """
+        raw = jnp.interp(separation_lod, self.separation_lod, self.starlight)
+        return as_float_leaf(floor_contrast) / raw
+
+    @property
+    def support(self) -> None:
+        """No image, so no reach of light."""
+        return None
+
+    @property
+    def varies_with_wavelength(self) -> bool:
+        """The numbers hold for the whole band."""
+        return False
+
+    def columns(
+        self,
+        offset_arcsec,
+        diameter_arcsec,
+        nodes_nm,
+        grid,
+        wavefront=None,
+        pose=None,
+    ):
+        """Refuse: published numbers make no image."""
+        raise NotImplementedError(_NO_IMAGE)
+
+    def lattice(self, grid):
+        """Refuse: published numbers make no image."""
+        raise NotImplementedError(_NO_IMAGE)
+
+    def uniform(self, radiance, nodes_nm, grid, wavefront=None, pose=None):
+        """Refuse: published numbers make no image."""
+        raise NotImplementedError(_NO_IMAGE)
+
+
+def _require_followed(ready: PreparedExposure) -> None:
+    """Refuse an exposure that asks for what published numbers cannot answer."""
+    design = ready.instrument.optics
+    if not isinstance(design, PublishedCoronagraph):
+        raise TypeError(
+            f"the optics are a {type(design).__name__}: for an image take "
+            "coronagraphoto's collect_background"
+        )
+    faults = {
+        "a camera between optics and detector": ready.instrument.camera is not None,
+        "a noise of its own": ready.noise is not None,
+        "a displaced detector": ready.instrument.pose is not None,
+        "a mirror command": ready.command is not None,
+        "a wavefront that drifts or has unnamed errors": (
+            ready.telescope.drift is not None or bool(ready.telescope.unknown)
+        ),
+    }
+    for what, fault in faults.items():
+        if fault:
+            raise ValueError(f"published numbers cannot follow {what}")
+    if ready.scene.disk is not None and any(
+        read.path == "star" for read in ready.scene.spectral_reads()
+    ):
+        raise NotImplementedError(
+            "a disk around a tabulated star needs the calibration of an image: give "
+            "the star as a smooth model, or take coronagraphoto's images"
+        )
+
+
+def counts(
+    ready: PreparedExposure, offset_arcsec: ArrayLike, subtraction: Subtraction
+) -> Counts:
+    """Return the sums in the core of a published coronagraph at one place.
+
+    For a planet of the scene::
+
+        ready = coronagraphoto.prepare(sky, observatory, exposure)
+        seen = skyscapes.light.sources(
+            ready.scene, ready.instrument.rule, ready.start_s, ready.stop_s
+        )
+        here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
+        time_s = here.visit_time_s(seen.flux[1], snr=7.0)
+
+    The star, the dust at the place, the local zodi, the warm surfaces and the dark
+    charge are the background. Other planets are left out, as numbers without an image
+    cannot place their light. The core takes ``core area / pixel area`` pixels, each
+    with the same light, so dark charge and reads are paid for all of them.
+
+    Args:
+        ready: An exposure of an instrument whose optics are a
+            :class:`PublishedCoronagraph`, with the star on the mask.
+        offset_arcsec: Place of the planet east and north of the star, shape (2,).
+        subtraction: How the light around the planet is taken away.
+
+    Returns:
+        The sums. Outside the inner and outer working angles every answer is NaN, with
+        ``OUT_OF_CALIBRATION_DOMAIN``.
+
+    Raises:
+        TypeError: For optics that make images.
+        ValueError: For an exposure with a camera, a drift, a mirror command, a
+            displaced detector or a noise of its own.
+    """
+    _require_followed(ready)
+    return _counts(ready, as_float_leaf(offset_arcsec), subtraction)
+
+
+@eqx.filter_jit
+def _counts(ready, offset_arcsec, subtraction):
+    scene, instrument, detector = ready.scene, ready.instrument, ready.detector
+    telescope, plan, rule = ready.telescope, ready.plan, instrument.rule
+    design, nodes = instrument.optics, rule.nodes_nm
+    offset_arcsec = eqx.error_if(
+        offset_arcsec,
+        jnp.any(ready.pointing.offset_mas != 0),
+        "published numbers hold for a star on the mask: take away the pointing offset",
+    )
+    lod_arcsec = lambda_d_to_arcsec(1.0, rule.band.center_nm, design.diameter_m)
+    east, north = offset_arcsec
+    # A derivative at the star is zero.
+    square = east**2 + north**2
+    apart = jnp.where(square > 0, jnp.sqrt(jnp.where(square > 0, square, 1.0)), 0.0)
+    separation = apart / lod_arcsec
+    throughput, area, leaked, sky = design.at(separation)
+    held = (separation >= design.iwa_lod) & (separation <= design.owa_lod)
+    status = jnp.where(held, 0, OUT_OF_CALIBRATION_DOMAIN)
+
+    omega_sr = area * arcsec_to_rad(lod_arcsec) ** 2
+    # Electrons in one exposure for one photon/s/m^2/nm at each node, nothing lost.
+    per_flux = instrument.response(telescope, detector) * rule.weights_nm
+    per_flux = per_flux * plan.live_time_s
+    middle = (ready.start_s + ready.stop_s) / 2
+
+    star = sources(scene, rule, ready.start_s, ready.stop_s).flux[0]
+    star = leaked * jnp.sum(per_flux * star)
+    even = omega_sr * per_flux
+    disk = local = thermal = jnp.zeros(())
+    if scene.disk is not None:
+        radiance = scene.disk.photon_radiance_at(
+            nodes,
+            middle / d2s,
+            east,
+            north,
+            star=scene.star,
+            dist_pc=scene.dist_pc,
+            inclination_deg=scene.midplane_inc_deg,
+            position_angle_deg=scene.midplane_position_angle_deg,
+        )
+        disk = sky * jnp.sum(even * radiance)
+    if scene.local_zodi is not None:
+        local = sky * jnp.sum(even * background(scene, rule, middle))
+    # What is ahead of the coronagraph passes its mask, what is behind it does not.
+    for one in telescope.warm_surfaces.values():
+        thermal = thermal + sky * jnp.sum(even * one.photon_radiance(nodes))
+    for one in instrument.warm_surfaces.values():
+        thermal = thermal + jnp.sum(even * one.photon_radiance(nodes))
+
+    pixels = area * lod_arcsec**2 / detector.grid.pixel_area
+    light = jnp.stack((star, jnp.zeros(()), disk, local, thermal)) / pixels
+    return ideal_counts(
+        detector,
+        plan,
+        light,
+        pixels,
+        throughput * per_flux,
+        throughput / jnp.max(design.core_throughput),
+        subtraction,
+        status,
+    )

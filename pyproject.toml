@@ -17,6 +17,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Astronomy",
 ]
 dependencies = [
+    "coronagraphoto>=4.0.0",
     "equinox>=0.13.3",
     "hwoutils[jax]>=4.0.0",
     "jax>=0.12.1",

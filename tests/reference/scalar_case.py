@@ -3,9 +3,9 @@
 The community calculators (AYO, pyEDITH, EXOSIMS) take a handful of numbers:
 fluxes per cm^2, a coronagraph that is constant over separation, a detector.
 :class:`ScalarCase` holds those numbers in the calculators' own units and
-builds the scene, instrument, curves and sky profile that make
-``jaxedith.rates`` read exactly them, so a comparison tests the arithmetic and
-the unit conversions, not a coronagraph model.
+builds the published design, observatory and sky that make ``jaxedith.counts``
+read exactly them, so a comparison tests the arithmetic and the unit
+conversions, not a coronagraph model.
 """
 
 import csv
@@ -16,28 +16,19 @@ from pathlib import Path
 import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
-import optixstuff as ox
+from chargedup import IntegratingDetector as Hardware
+from chargedup.integration import IntegratingDetector
+from coronagraphoto.aperture_counts import Subtraction
+from coronagraphoto.exposure import Exposure, prepare
+from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.epoch import Epoch
-from optixstuff import (
-    ConstantThroughput,
-    Detector,
-    Instrument,
-    Observatory,
-    PerformanceCurves,
-    PostProcessing,
-    Quadrature,
-    SampledProfile,
-    SimplePupil,
-    Telescope,
-)
-from optixstuff.apertures import Circular
-from optixstuff.grids import Frame
-from optixstuff.spectral import Band, Resolution
-from skyscapes import PrecomputedZodi
+from optixstuff import FramePlan, Pointing
+from optixstuff.light import BandRule
+from optixstuff.spectral import Band, Transmission
 from skyscapes.disk import AbstractDisk
 from skyscapes.physical_model import GridPhysicalModel
-from skyscapes.scene import FlatStar, Planet, Scene
+from skyscapes.scene import FlatStar, Planet, PrecomputedZodi, Scene
 
 import jaxedith
 
@@ -126,45 +117,16 @@ class ScalarCase:
         half = self.bandwidth_nm / 2
         return Band(self.wavelength_nm - half, self.wavelength_nm + half)
 
-    def quadrature(self):
-        """One-node quadrature over the band."""
-        return Quadrature.build((self.band(),), order=1)
-
-    def frame(self):
-        """The frame whose lambda/D the curves and the sky profile use."""
-        return Frame(self.wavelength_nm, self.diameter_m, "circumscribed")
-
-    def curves(self):
-        """Constant coronagraph curves; variance moments equal the means."""
-        flat = lambda value: np.full(2, value)  # noqa: E731
-        area = self.core_area_lod2
-        density = self.leakage_density_lod2
-        return PerformanceCurves(
-            np.array([0.0, 40.0]),
-            self.frame(),
-            Circular(0.7),
-            flat(self.core_throughput),
-            flat(area),
-            flat(density * area),
-            flat(density),
-            flat(density * area / self.core_throughput),
-            1.0,
-            30.0,
-            throughput_variance=flat(self.core_throughput),
-            core_area_variance_lod2=flat(area),
-            leakage_fraction_variance=flat(density * area),
-            leakage_density_variance_lod2=flat(density),
-            uniform_sky=self.sky(),
-        )
-
-    def sky(self):
-        """The constant sky transmission."""
-        return SampledProfile(
-            np.array([0.0, 40.0]),
-            np.full(2, self.sky_transmission),
-            quantity="uniform_sky_response",
-            frame=self.frame(),
-            interpolation="linear",
+    def design(self):
+        """The constant coronagraph as its published numbers."""
+        return jaxedith.PublishedCoronagraph(
+            separation_lod=[0.0, 40.0],
+            core_throughput=self.core_throughput,
+            core_area_lod2=self.core_area_lod2,
+            intensity_lod2=self.leakage_density_lod2,
+            sky_transmission=self.sky_transmission,
+            diameter_m=self.diameter_m,
+            basis="inputs of a community calculator",
         )
 
     def scene(self):
@@ -177,14 +139,12 @@ class ScalarCase:
         )
         per_m2_sr = CM2_PER_M2 / SR_PER_ARCSEC2
         return Scene.from_classical(
-            FlatStar(flux_phot_per_nm_m2=self.star_flux * CM2_PER_M2),
-            (Planet(jnp.ones(1), grid),),
+            FlatStar(self.star_flux * CM2_PER_M2, 0.0),
+            Planet(jnp.ones(1), grid),
             star_mass_Msun=1.0,
             planet_mass_Msun=3e-6,
             dist_pc=10.0,
             epoch=Epoch(2451545.0),
-            ra_deg=100.0,
-            dec_deg=-20.0,
             a_AU=jnp.array([1.0]),
             e=0.0,
             W_rad=0.0,
@@ -202,86 +162,44 @@ class ScalarCase:
     def detector(self, *, read_noise=None):
         """The detector whose pixel count in the aperture is ``n_pix``."""
         pixel = self.lod_arcsec * math.sqrt(self.core_area_lod2 / self.n_pix)
-        return Detector(
+        hardware = Hardware(
             pixel_scale_arcsec=pixel,
             shape=(8, 8),
             qe=self.qe,
             dark_current_e_per_pixel_s=self.dark,
             clock_induced_charge_e_per_pixel_frame=self.cic,
             read_noise_e_rms=self.read_noise if read_noise is None else read_noise,
+            excess_noise_factor_sq=1.0,
         )
+        return IntegratingDetector(hardware, 2)
 
-    def instrument(self, **keywords):
-        """Selected view of a pupil, optics throughput and the detector."""
-        pupil = SimplePupil(
-            circumscribed_diameter_m=self.diameter_m,
-            collecting_area_m2=self.area_cm2 / CM2_PER_M2,
+    def ready(self, frame_time_s, **keywords):
+        """One frame of ``frame_time_s`` through the design."""
+        band = self.band()
+        ends = [band.low_nm, band.high_nm]
+        instrument = Instrument(
+            self.design(),
+            "detector",
+            BandRule.from_band(band, order=1),
+            Transmission(ends, [self.optics, self.optics]),
         )
-        configuration = Instrument(
-            "imager",
-            attenuating_elements=(ConstantThroughput(self.optics),),
-            detector=self.detector(**keywords),
+        observatory = Observatory(
+            Telescope(self.area_cm2 / CM2_PER_M2),
+            {"detector": self.detector(**keywords)},
+            {"imager": instrument},
         )
-        return Observatory(Telescope(pupil), (configuration,)).select("imager")
-
-    def rates(self):
-        """The aperture rates in photons/s/nm at the case's separation."""
-        scene, quadrature = self.scene(), self.quadrature()
-        resolution = Resolution.build(quadrature, *scene.spectral_tables())
-        return jaxedith.rates(
-            scene.sources(quadrature, resolution, 0.0),
-            self.curves(),
-            scene,
-            self.instrument(),
-            quadrature,
-            self.separation_arcsec,
-            0.0,
-            contrast=self.contrast,
+        exposure = Exposure(
+            "one",
+            target="star",
+            instrument="imager",
+            start_s=0.0,
+            pointing=Pointing(0.0),
+            plan=FramePlan(frame_time_s, 1),
         )
+        return prepare({"star": self.scene()}, observatory, exposure)
 
-    def electrons(self, *, companions=0.0):
-        """The aperture's electron rates, with an optional stellar-companion rate.
-
-        ``companions`` (electrons/s) is added to the mean and the variance
-        record, as a third light source the analytic reader does not produce.
-        """
-        record = self.instrument().detector.electrons(self.rates())
-        if companions:
-            record = eqx.tree_at(
-                lambda r: (r.field_sources, r.variance.field_sources),
-                record,
-                (jnp.full((1,), companions), jnp.full((1,), companions)),
-            )
-        return record
-
-    def terms(self, *, companions=0.0):
-        """Planet, leakage, zodi and exozodi electron rates as floats."""
-        record = self.electrons(companions=companions)
-        return {
-            name: float(getattr(record, name)[0])
-            for name in ("planet", "star_leakage", "local_zodi", "exozodi")
-        }
-
-    def detector_rate(self, frame_time_s, **keywords):
-        """The detector's variance per live second, electrons/s, with no sources.
-
-        Dark current, clock-induced charge and read noise over the aperture's
-        pixels for frames of ``frame_time_s``, as the exposure-time calculator
-        counts them: the quantity the scalar codes print as the detector term.
-        """
-        detector = self.instrument(**keywords).detector
-        quiet = ox.Rates(
-            (self.band(),),
-            "electron",
-            planet=jnp.zeros(1),
-            n_pix=jnp.array([self.n_pix]),
-        )
-        _, variance = detector.mean_and_variance(quiet, ox.FramePlan(frame_time_s, 1))
-        return float(variance[0]) / frame_time_s
-
-    def exposure_time(
+    def counts(
         self,
-        snr,
         frame_time_s,
         *,
         speckle=0.0,
@@ -290,18 +208,57 @@ class ScalarCase:
         companions=0.0,
         **keywords,
     ):
-        """Continuous live time at ``snr``, with the post-processing arguments."""
-        detector = self.instrument(**keywords).detector
-        result = ox.exposure_time(
-            self.electrons(companions=companions),
-            detector,
-            snr,
-            frame_time_s=frame_time_s,
-            post_processing=PostProcessing(
-                speckle, exozodi, background_variance_factor=factor
+        """The counts of one frame, and the planet's flux at the one node.
+
+        ``factor`` 2 is two rolls of the star and 1 is no reference.
+        ``companions`` is stray starlight in the aperture, electrons/s.
+        """
+        ready = self.ready(frame_time_s, **keywords)
+        subtraction = Subtraction(
+            star_residual=speckle,
+            disk_residual=exozodi,
+            rolls=int(factor),
+            reference_share=0.0,
+            basis="the community calculator",
+        )
+        here = jaxedith.counts(
+            ready, jnp.array([self.separation_arcsec, 0.0]), subtraction
+        )
+        stray = companions * frame_time_s
+        here = eqx.tree_at(
+            lambda c: (c.background, c.reference),
+            here,
+            (
+                here.background.at[:, 1].add(stray),
+                here.reference.at[0].add(stray),
             ),
         )
-        return result
+        return here, jnp.array([self.contrast * self.star_flux * CM2_PER_M2])
+
+    def terms(self):
+        """Planet, leakage, zodi and exozodi electron rates as floats."""
+        here, flux = self.counts(1.0)
+        mean = here.background[0] / here.live_time_s
+        return {
+            "planet": float(here.response[0] @ flux / here.live_time_s),
+            "star_leakage": float(mean[0]),
+            "local_zodi": float(mean[3]),
+            "exozodi": float(mean[2]),
+        }
+
+    def detector_rate(self, frame_time_s, **keywords):
+        """The variance of dark charge and reads per live second, electrons/s.
+
+        Over the aperture's pixels for frames of ``frame_time_s``, the quantity
+        the scalar codes print as the detector term.
+        """
+        here, _ = self.counts(frame_time_s, **keywords)
+        return float(here.background[1, 5] + here.read[1]) / frame_time_s
+
+    def exposure_time(self, snr, frame_time_s, **keywords):
+        """Continuous live time at ``snr``, with the post-processing arguments."""
+        here, flux = self.counts(frame_time_s, **keywords)
+        return float(here.visit_time_s(flux, snr))
 
 
 def from_workbook_cells(cells, *, separation_lod=None):

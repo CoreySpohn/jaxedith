@@ -1,38 +1,59 @@
-"""Convention adapters for the scalar comparison dialects.
-
-Rate arithmetic lives in primitives.py and the AYO/EXOSIMS equations in
-etc.py. Their plain-number inputs and electron units remain unchanged.
-These adapters never supply an alternative optical-path rate derivation.
-"""
-
-import jax.numpy as jnp
-from optixstuff import FramePlan, PostProcessing, frames_for_time
-
-from reference.primitives import detector_noise_rate, photon_counting_time
+"""pyEDITH's detector term, in its own convention, for cross-code comparison."""
 
 
-def post_processing_from_pyedith(ppfact) -> PostProcessing:
-    """Convert pyEDITH's divisor to a speckle residual fraction.
+def detector_noise_rate(
+    n_pix,
+    dark_current,
+    read_noise_e,
+    t_read,
+    clock_induced_charge,
+    t_photon,
+):
+    """Detector noise count rate Cbd [e/s].
 
-    The disk residual is zero and the background variance is counted twice, as
-    pyEDITH's ``CRb_multiplier`` does.
+    Uses the variance trick from pyEDITH: ``RN_variance = read_noise_e^2``
+    but keeps the same units as ``read_noise_e`` alone (i.e. RN x RN.value).
+
+    With one read per frame, the read variance rate is the variance of one
+    read divided by the frame duration (Howell, 2006, Handbook of CCD
+    Astronomy, 2nd ed.).
+
+    ``t_photon`` is the inverse of the photon arrival rate per pixel, used
+    for the CIC timing term.
+
+    Matches ``pyEDITH.exposure_time_calculator.calculate_CRbd``.
+
+    Args:
+        n_pix: number of detector pixels in photometric aperture.
+        dark_current: dark current rate [e/pix/s].
+        read_noise_e: read noise [e/pix/read].
+        t_read: time per frame over which one read is taken [s].
+        clock_induced_charge: clock-induced charge [e/pix/frame].
+        t_photon: photon counting time [s/frame].
     """
-    return PostProcessing(1 / jnp.asarray(ppfact), 0.0, background_variance_factor=2.0)
+    rn_variance = read_noise_e * read_noise_e
+    return n_pix * (
+        dark_current + rn_variance / t_read + clock_induced_charge / t_photon
+    )
 
 
-def post_processing_from_exosims(ppFact) -> PostProcessing:
-    """Read EXOSIMS ppFact as the residual fraction itself; disk is zero."""
-    return PostProcessing(ppFact, 0.0, background_variance_factor=1.0)
+def photon_counting_time(det_CR, det_npix):
+    """Frame time for a mean of 1/6.73 electrons per pixel [s].
 
+    Used to compute the CIC timing in ``detector_noise_rate``.
+    The factor 6.73 is the historical pyEDITH occupancy prescription.
 
-def frame_plan_photon_counting(count_rate_per_pixel, *, time_s) -> FramePlan:
-    """Use a frame time giving mean 1/6.73 electrons per pixel per frame.
+    Args:
+        det_CR: Total detector count rate [e/s] (summed over all sources).
+        det_npix: Number of detector pixels.
 
-    count_rate_per_pixel is strictly positive electrons/pixel/s. Whole
-    frames are counted solely by optixstuff.frames_for_time.
+    Returns:
+        t_photon [s]: inverse of (6.73 x counts_per_second_per_pixel).
     """
-    frame_time_s = photon_counting_time(count_rate_per_pixel, 1.0)
-    return frames_for_time(time_s, frame_time_s)
+    counts_per_pix_per_s = det_CR / det_npix
+    # Historical occupancy rule, retained for comparison.
+    PHOTON_COUNTING_FACTOR = 6.73
+    return 1.0 / (PHOTON_COUNTING_FACTOR * counts_per_pix_per_s)
 
 
 def legacy_pyedith_noise_rate(
