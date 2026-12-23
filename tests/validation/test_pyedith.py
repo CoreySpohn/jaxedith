@@ -144,8 +144,7 @@ def test_toy_dump_reproduces_every_printed_rate_and_the_science_time():
         speckle=fraction,
         factor=d["observation.CRb_multiplier"],
     )
-    np.testing.assert_allclose(result.time_s, science_time, rtol=RTOL_TIME)
-    assert bool(result.valid.all())
+    np.testing.assert_allclose(result, science_time, rtol=RTOL_TIME)
 
 
 @vv.case("etc-benchmark", "cross-code-benchmark", reference_code="pyedith")
@@ -172,8 +171,7 @@ def test_calibration_stars_agree_on_every_rate_and_the_science_time(row):
     )
     np.testing.assert_allclose(floor, f["CR_NF"], rtol=RTOL_RATE)
     result = case.exposure_time(f["snr"], f["t_photon_count"], **post)
-    np.testing.assert_allclose(result.time_s, f["t_science"], rtol=RTOL_TIME)
-    assert bool(result.valid.all())
+    np.testing.assert_allclose(result, f["t_science"], rtol=RTOL_TIME)
 
 
 @vv.case("etc-benchmark", "cross-code-benchmark", reference_code="pyedith")
@@ -192,7 +190,7 @@ def test_exozodi_residual_enters_the_floor_as_pyedith_adds_it():
         > 100 * post["speckle"] * terms["star_leakage"]
     )
     result = case.exposure_time(f["snr"], f["t_photon_count"], **post)
-    np.testing.assert_allclose(result.time_s, f["t_science"], rtol=RTOL_TIME)
+    np.testing.assert_allclose(result, f["t_science"], rtol=RTOL_TIME)
 
 
 @vv.case("etc-benchmark", "cross-code-benchmark", reference_code="pyedith")
@@ -233,5 +231,5 @@ def test_read_noise_differs_by_the_two_frame_times_not_by_arithmetic():
         terms["planet"], background, f["CR_NF"], f["snr"], 2.0
     )
     result = case.exposure_time(f["snr"], t_frame, **_post_processing(f))
-    np.testing.assert_allclose(result.time_s, expected, rtol=1e-12)
-    assert float(result.time_s[0]) > f["t_science"]
+    np.testing.assert_allclose(result, expected, rtol=1e-12)
+    assert result > f["t_science"]

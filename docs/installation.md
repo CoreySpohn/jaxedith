@@ -30,7 +30,9 @@ verified for those contracts.
 
 | Package | Role |
 |---|---|
-| `optixstuff` | Instrument, Band, Quadrature, PerformanceCurves, photon rates, detector statistics, frame plans, S/N and exposure time |
+| `coronagraphoto` | Telescope, Instrument, Observatory, Exposure, the `Counts` of an aperture and its noise |
+| `optixstuff` | The contract of an optic, band rules, frame plans |
+| `chargedup` | Detectors |
 | `skyscapes` | Scene, local-zodi models, photon spectra and disk radiance |
 | `hwoutils` | Constants and conversions |
 

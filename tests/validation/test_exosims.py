@@ -150,6 +150,4 @@ def test_calculator_factor_selects_the_ayo_or_exosims_characterization_equation(
         result = case.exposure_time(
             v["SNR"], frame, speckle=SPECKLE_FRACTION, factor=factor
         )
-        assert float(result.time_s[0]) == pytest.approx(
-            float(reference), rel=rtol, abs=0
-        )
+        assert result == pytest.approx(float(reference), rel=rtol, abs=0)

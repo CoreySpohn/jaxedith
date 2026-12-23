@@ -99,7 +99,5 @@ def test_science_time_agrees_with_the_workbook_formula(key):
     result = case.exposure_time(
         v["SNR"], frame, speckle=SPECKLE_FRACTION, companions=v.get("CR_bstray", 0.0)
     )
-    assert float(result.time_s[0]) == pytest.approx(
-        v["check_t_science_ayo"], rel=RTOL_TIME
-    )
+    assert result == pytest.approx(v["check_t_science_ayo"], rel=RTOL_TIME)
     assert v["t_science"] == pytest.approx(v["check_t_science_ayo"], rel=RTOL_TIME)
