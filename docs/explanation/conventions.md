@@ -13,6 +13,14 @@ Every community divides by something else, so nothing is read by a bare name.
 | `peak_contrast` | surface brightness of the starlight over that at the peak of a planet's image, given with `peak_throughput_lod2` | AYO raw contrast |
 | `sky_transmission` | an even sky through mask and stops over the same without them | AYO and pyEDITH `skytrans`, EXOSIMS `occ_trans` |
 
+## The mirror's diameter
+
+`diameter_m` of the design is that of its lambda/D. With `Telescope.diameter_m` set to
+another mirror, `s` times as wide, the curves stay in lambda/D: a planet's separation is
+`s` times as many of them, the core and the working angles shrink on the sky, dust, local
+zodi and warm surfaces cover 1/s^2 of the solid angle, and the area grows as s^2. The
+pixels in the core and their noise stay. `area_m2` then stays that of the mirror as drawn.
+
 ## Noise floors and references
 
 `Subtraction.star_residual` is the floor as a share of the mean starlight in the core,

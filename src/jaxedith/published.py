@@ -50,7 +50,11 @@ class PublishedCoronagraph(AbstractOptics):
             (lambda/D)^2, for ``peak_contrast``, else zero.
         iwa_lod: Smallest separation that the numbers hold at.
         owa_lod: Largest one.
-        diameter_m: Diameter in lambda/D, in m.
+        diameter_m: Diameter of the mirror as these numbers are drawn, in m: the D of
+            their lambda/D. ``Telescope.diameter_m`` magnifies them to another mirror:
+            the curves stay in lambda/D, so the core and the working angles shrink on
+            the sky as the mirror grows. These optics say no open share, so the
+            telescope then needs ``area_m2`` too, that of the mirror as drawn.
         starlight_as: ``"intensity_lod2"``, ``"core_contrast"`` or ``"peak_contrast"``.
         basis: Where the numbers come from, for a person to read.
     """
@@ -299,12 +303,13 @@ def _counts(ready, offset_arcsec, subtraction):
     # A derivative at the star is zero.
     square = east**2 + north**2
     apart = jnp.where(square > 0, jnp.sqrt(jnp.where(square > 0, square, 1.0)), 0.0)
-    separation = apart / lod_arcsec
+    separation = ready.magnified(apart) / lod_arcsec
     throughput, area, leaked, sky = design.at(separation)
     held = (separation >= design.iwa_lod) & (separation <= design.owa_lod)
     status = jnp.where(held, 0, OUT_OF_CALIBRATION_DOMAIN)
 
-    omega_sr = area * arcsec_to_rad(lod_arcsec) ** 2
+    # The core is in the drawing. On the sky a wider mirror makes it smaller.
+    omega_sr = area * arcsec_to_rad(lod_arcsec) ** 2 / ready.magnified(1.0) ** 2
     # Electrons in one exposure for one photon/s/m^2/nm at each node, nothing lost.
     per_flux = instrument.response(telescope, detector) * rule.weights_nm
     per_flux = per_flux * plan.live_time_s

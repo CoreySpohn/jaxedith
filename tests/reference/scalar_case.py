@@ -45,10 +45,11 @@ def read_csv(name):
 
 
 class ConstantDisk(AbstractDisk):
-    """A disk of the same photon radiance everywhere, ph/s/m^2/nm/sr."""
+    """A disk of one photon radiance, ph/s/m^2/nm/sr, with a slope toward east."""
 
     radiance: float
     flux_scale: float = 1.0
+    east_slope_per_arcsec: float = 0.0
 
     def _photon_radiance_at(
         self,
@@ -62,10 +63,11 @@ class ConstantDisk(AbstractDisk):
         inclination_deg,
         position_angle_deg,
     ):
-        """Return the constant radiance, wavelength axes first."""
+        """Return the radiance at the places, wavelength axes first."""
         wave = jnp.asarray(wavelength_nm)
         sky = jnp.broadcast_shapes(jnp.shape(east_arcsec), jnp.shape(north_arcsec))
-        return jnp.full(wave.shape + sky, self.radiance)
+        here = self.radiance * (1 + self.east_slope_per_arcsec * east_arcsec)
+        return jnp.broadcast_to(here, wave.shape + sky)
 
 
 @dataclass(frozen=True)
@@ -129,7 +131,7 @@ class ScalarCase:
             basis="inputs of a community calculator",
         )
 
-    def scene(self):
+    def scene(self, *, disk_slope=0.0):
         """A flat star, a uniform local zodi and a constant disk."""
         grid = GridPhysicalModel(
             jnp.array([100.0, 3000.0]),
@@ -151,7 +153,9 @@ class ScalarCase:
             i_rad=0.0,
             w_rad=0.0,
             M0_rad=0.0,
-            disk=ConstantDisk(self.exozodi_sb * per_m2_sr),
+            disk=ConstantDisk(
+                self.exozodi_sb * per_m2_sr, east_slope_per_arcsec=disk_slope
+            ),
             local_zodi=PrecomputedZodi(
                 np.array([100.0, 3000.0]),
                 np.full(2, self.zodi_sb * per_m2_sr),
@@ -173,8 +177,20 @@ class ScalarCase:
         )
         return IntegratingDetector(hardware, 2)
 
-    def ready(self, frame_time_s, **keywords):
-        """One frame of ``frame_time_s`` through the design."""
+    def ready(
+        self,
+        frame_time_s,
+        *,
+        diameter_m=None,
+        warm=(None, None),
+        disk_slope=0.0,
+        **keywords,
+    ):
+        """One frame of ``frame_time_s`` through the design.
+
+        ``warm`` is a warm surface ahead of the coronagraph and one behind it.
+        """
+        ahead, behind = ({} if one is None else {"mirror": one} for one in warm)
         band = self.band()
         ends = [band.low_nm, band.high_nm]
         instrument = Instrument(
@@ -182,9 +198,14 @@ class ScalarCase:
             "detector",
             BandRule.from_band(band, order=1),
             Transmission(ends, [self.optics, self.optics]),
+            warm_surfaces=behind,
         )
         observatory = Observatory(
-            Telescope(self.area_cm2 / CM2_PER_M2),
+            Telescope(
+                self.area_cm2 / CM2_PER_M2,
+                diameter_m=diameter_m,
+                warm_surfaces=ahead,
+            ),
             {"detector": self.detector(**keywords)},
             {"imager": instrument},
         )
@@ -196,7 +217,9 @@ class ScalarCase:
             pointing=Pointing(0.0),
             plan=FramePlan(frame_time_s, 1),
         )
-        return prepare({"star": self.scene()}, observatory, exposure)
+        return prepare(
+            {"star": self.scene(disk_slope=disk_slope)}, observatory, exposure
+        )
 
     def counts(
         self,

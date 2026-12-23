@@ -1,6 +1,7 @@
 """Published numbers against calculations by hand and against an image."""
 
 import math
+from dataclasses import replace
 
 import equinox as eqx
 import ineedvalidation as vv
@@ -17,7 +18,7 @@ from coronagraphoto.aperture_counts import (
 )
 from coronagraphoto.exposure import Exposure, prepare
 from coronagraphoto.observatory import Instrument, Observatory, Telescope
-from hwoutils.constants import arcsec2rad
+from hwoutils.constants import arcsec2rad, c, h, k_B
 from hwoutils.status import OUT_OF_CALIBRATION_DOMAIN, is_unknown
 from optixstuff import FramePlan, Pointing
 from optixstuff.aperture_table import IdealCircle
@@ -88,6 +89,75 @@ def test_time_of_a_planet_by_hand(contrast):
     want = 7.0**2 * (planet + 2 * background) / room
     here, flux = one.counts(frame_s, speckle=share)
     np.testing.assert_allclose(here.visit_time_s(flux, 7.0), want, rtol=1e-6)
+
+
+WARM_K, EMISSIVITY, SLOPE = 800.0, (0.1, 0.02), 5.0
+
+
+def sized(one, diameter_m):
+    """The case's exposure with a warm mirror on either side and a sloping disk."""
+    warm = tuple(WarmSurface(WARM_K, share) for share in EMISSIVITY)
+    return one.ready(50.0, diameter_m=diameter_m, warm=warm, disk_slope=SLOPE)
+
+
+def time_of(one, ready, diameter_m):
+    """The visit time at S/N 7 with the mirror magnified to ``diameter_m``."""
+    ready = eqx.tree_at(lambda r: r.telescope.diameter_m, ready, diameter_m)
+    place = jnp.array([one.separation_arcsec, 0.0])
+    here = jaxedith.counts(ready, place, replace(NOISY, star_residual=1e-3))
+    flux = jnp.array([one.contrast * one.star_flux * 1e4])
+    return here.visit_time_s(flux, 7.0)
+
+
+@vv.case("published-counts", "code-verification", basis="exact-algebra")
+@pytest.mark.parametrize("diameter_m", [4.0, 6.5, 8.0, 15.0])
+def test_time_against_the_mirror_by_hand(diameter_m):
+    """Fails if a term does not scale with the mirror as it has to.
+
+    The star and the planet grow with the area. Light per solid angle does not: the
+    area grows as the core shrinks on the sky. The pixels of the core stay, and the
+    dust is read where the planet is on the sky, whatever the mirror.
+    """
+    one, frame_s, share = case(contrast=1e-8, read_noise=0.5), 50.0, 1e-3
+    area = 30.0 * (diameter_m / 6.5) ** 2
+    seen = area * 0.2 * 100.0  # electrons/s for one photon/s/m^2/nm, nothing lost
+    omega_arcsec2 = 2.0 * (500e-9 / diameter_m * 180 / math.pi * 3600) ** 2
+    planet = seen * 100.0e4 * 1e-8 * 0.3
+    star = seen * 100.0e4 * 1e-10 * 2.0
+    sky = seen * 1.0e4 * omega_arcsec2 * 0.6
+    local, disk = sky * 1e-5, sky * 3e-5 * (1 + SLOPE * 0.1)
+    nm = 500e-9
+    planck = 2 * c / nm**4 / math.expm1(h * c / (nm * k_B * WARM_K)) * 1e-9
+    even = seen * omega_arcsec2 * arcsec2rad**2 * planck
+    thermal = even * (0.6 * EMISSIVITY[0] + EMISSIVITY[1])
+    dark = 8.0 * (3e-5 + 1e-3 / frame_s + 0.5**2 / frame_s)
+    background = star + local + disk + thermal + dark
+    want = 7.0**2 * (planet + 2 * background) / (planet**2 - (7.0 * share * star) ** 2)
+    assert 0.01 * local < thermal < 100 * local
+    got = time_of(one, sized(one, 6.5), diameter_m)
+    np.testing.assert_allclose(got, want, rtol=1e-10)
+
+
+def test_the_time_has_a_slope_in_the_diameter():
+    """Fails if the diameter does not carry its derivative to the time."""
+    one = case(contrast=1e-8, read_noise=0.5)
+    ready = sized(one, 6.5)
+    slope = jax.grad(lambda d: time_of(one, ready, d))(jnp.asarray(8.0))
+    step = 1e-4
+    ends = [time_of(one, ready, jnp.asarray(8.0 + way * step)) for way in (1, -1)]
+    np.testing.assert_allclose(slope, (ends[0] - ends[1]) / (2 * step), rtol=1e-6)
+
+
+def test_a_smaller_mirror_brings_the_planet_inside_the_working_angle():
+    """Fails if the working angle is read on the sky and not in the drawing."""
+    one = case()
+    ready = eqx.tree_at(
+        lambda r: r.instrument.optics.iwa_lod, sized(one, 6.5), jnp.asarray(5.0)
+    )
+    place = jnp.array([one.separation_arcsec, 0.0])
+    for diameter_m, status in ((6.5, 0), (4.0, OUT_OF_CALIBRATION_DOMAIN)):
+        here = eqx.tree_at(lambda r: r.telescope.diameter_m, ready, diameter_m)
+        assert jaxedith.counts(here, place, NOISY).status == status
 
 
 def live_optic():

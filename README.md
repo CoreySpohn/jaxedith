@@ -114,6 +114,32 @@ time_s = here.visit_time_s(seen.flux[1], snr=7.0)
 assert here.status == 0 and time_s > 0
 ```
 
+### Time against the mirror's diameter
+
+`Telescope(diameter_m=...)` magnifies the design, which stays the same table in
+lambda/D, to another mirror. The `area_m2` beside it is that of the mirror as the design
+is drawn (here 6.5 m). Prepare once, then map over diameters:
+
+```python continuation
+import equinox as eqx
+import jax
+
+mirror = Telescope(30.0, diameter_m=6.5)
+drawn = prepare({"star": scene}, eqx.tree_at(lambda o: o.telescope, observatory, mirror), exposure)
+
+
+def time_at(diameter_m):
+    sized = eqx.tree_at(lambda r: r.telescope.diameter_m, drawn, diameter_m)
+    here = jaxedith.counts(sized, seen.offset_arcsec[1], subtraction)
+    return here.visit_time_s(seen.flux[1], snr=7.0)
+
+
+diameters_m = jnp.array([2.0, 6.0, 6.5, 8.0])
+times_s = jax.vmap(time_at)(diameters_m)
+# At 2 m the planet is inside the inner working angle: NaN, not a time.
+assert jnp.isnan(times_s[0]) and jnp.all(jnp.diff(times_s[1:]) < 0)
+```
+
 `counts` is pure, so `jax.vmap` maps it over places and prepared exposures, and
 `jax.grad` differentiates the time in the published numbers. The conventions, and how
 AYO, pyEDITH and EXOSIMS map onto them, are on the
