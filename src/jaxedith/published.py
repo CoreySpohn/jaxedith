@@ -15,7 +15,11 @@ from coronagraphoto.exposure import PreparedExposure
 from coronagraphoto.ideal_aperture import ideal_counts
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.leaves import as_float_leaf, is_concrete, require_range
-from hwoutils.status import BLUR_LEFT_OUT, OUT_OF_CALIBRATION_DOMAIN
+from hwoutils.status import (
+    BLUR_LEFT_OUT,
+    OUT_OF_CALIBRATION_DOMAIN,
+    SOURCE_LEFT_OUT,
+)
 from jax import Array
 from jax.typing import ArrayLike
 from optixstuff.optics import AbstractOptics
@@ -252,13 +256,15 @@ def counts(
         ready = coronagraphoto.prepare(sky, observatory, exposure)
         seen = skyscapes.light.sources(
             ready.scene, ready.passband, ready.start_s, ready.stop_s
-        )
+        )  # and ready.telescope.observer if there is something behind the target
         here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
         time_s = here.visit_time_s(seen.flux[1], snr=7.0)
 
     The star, the dust at the place, the local zodi, the warm surfaces and the dark
     charge are the background. Other planets are left out, as numbers without an image
-    cannot place their light. The core takes ``core area / pixel area`` pixels, each
+    cannot place their light. So are stars and galaxies behind the target, and because
+    the wings of one bright star can outshine a planet far from it, every planet of such
+    a scene is marked. The core takes ``core area / pixel area`` pixels, each
     with the same light, so dark charge and reads are paid for all of them.
 
     Args:
@@ -271,7 +277,9 @@ def counts(
         The sums. Outside the inner and outer working angles every answer is NaN, with
         ``OUT_OF_CALIBRATION_DOMAIN``. ``BLUR_LEFT_OUT`` marks a detector whose pixels
         spread charge or couple: published numbers do not say how much of the planet
-        leaves the core that way. All pixels have the flat of the middle one.
+        leaves the core that way. ``SOURCE_LEFT_OUT`` says that the scene has a star or
+        a galaxy behind the target, whose light is not in any number here. All pixels
+        have the flat of the middle one.
 
     Raises:
         TypeError: For optics that make images.
@@ -303,6 +311,10 @@ def _counts(ready, offset_arcsec, subtraction):
     status = jnp.where(held, 0, OUT_OF_CALIBRATION_DOMAIN)
     if detector.margin_px > 0:
         status = status | BLUR_LEFT_OUT
+    for behind in (scene.field_sources, scene.field_galaxies):
+        if behind is not None:
+            lit = jnp.any(behind.valid)
+            status = status | jnp.where(lit, SOURCE_LEFT_OUT, 0)
 
     # The core is in the drawing. On the sky a wider mirror makes it smaller.
     omega_sr = area * arcsec_to_rad(lod_arcsec) ** 2 / ready.magnified(1.0) ** 2
@@ -311,7 +323,8 @@ def _counts(ready, offset_arcsec, subtraction):
     per_flux = per_flux * plan.live_time_s
     middle = (ready.start_s + ready.stop_s) / 2
 
-    star = sources(scene, passband, ready.start_s, ready.stop_s).flux[0]
+    window_s, observer = (ready.start_s, ready.stop_s), telescope.observer
+    star = sources(scene, passband, *window_s, observer).flux[0]
     star = leaked * jnp.sum(per_flux * star)
     even = omega_sr * per_flux
     disk = local = thermal = jnp.zeros(())
@@ -328,7 +341,8 @@ def _counts(ready, offset_arcsec, subtraction):
         thermal = thermal + jnp.sum(even * passband.moments(one.photon_radiance))
 
     pixels = area * lod_arcsec**2 / detector.grid.pixel_area
-    light = jnp.stack((star, jnp.zeros(()), disk, local, thermal)) / pixels
+    none = jnp.zeros(())
+    light = jnp.stack((star, none, disk, local, thermal, none)) / pixels
     return ideal_counts(
         detector,
         plan,

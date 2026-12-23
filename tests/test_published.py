@@ -20,7 +20,12 @@ from coronagraphoto.aperture_counts import (
 from coronagraphoto.exposure import Exposure, prepare
 from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.constants import arcsec2rad, c, h, k_B
-from hwoutils.status import BLUR_LEFT_OUT, OUT_OF_CALIBRATION_DOMAIN, is_unknown
+from hwoutils.status import (
+    BLUR_LEFT_OUT,
+    OUT_OF_CALIBRATION_DOMAIN,
+    SOURCE_LEFT_OUT,
+    is_unknown,
+)
 from optixstuff import FramePlan, Pointing
 from optixstuff.aperture_table import IdealCircle
 from optixstuff.grids import Frame, PixelGrid
@@ -28,8 +33,15 @@ from optixstuff.light import BandRule
 from optixstuff.spectral import Band, Transmission
 from optixstuff.toy_optics import ToyCoronagraph
 from optixstuff.warm_surface import WarmSurface
+from orbix.testing import FixedObserver
 from reference.scalar_case import ScalarCase
-from skyscapes.scene import FlatStar, PrecomputedZodi, Scene
+from skyscapes.scene import (
+    FieldGalaxies,
+    FieldSources,
+    FlatStar,
+    PrecomputedZodi,
+    Scene,
+)
 
 import jaxedith
 from jaxedith import published
@@ -386,3 +398,46 @@ def test_the_time_has_a_derivative_in_the_published_numbers():
     places = jnp.linspace(3.0, 9.0, 4) * LOD
     many = jax.vmap(time, (None, 0))(at, places)
     assert jnp.all(many > 0) and jnp.all(jnp.diff(many) < 0)
+
+
+@pytest.mark.parametrize("kind", ["field_sources", "field_galaxies"])
+def test_what_stands_behind_the_target_marks_every_planet(kind):
+    """Fails if light that has no place in published numbers is left out in silence.
+
+    The wings of a star can outshine a planet far from it, so the distance does not
+    matter. The numbers stay those of the scene without it, and stay usable. A slot
+    without a star marks nothing.
+    """
+    one = case()
+    ready, place = one.ready(50.0), jnp.array([one.separation_arcsec, 0.0])
+    parts = dict(east_arcsec=[3.0], north_arcsec=[0.0], spectra=[FlatStar(1e3)])
+    if kind == "field_sources":
+        behind = FieldSources.from_sources(**parts)
+    else:
+        behind = FieldGalaxies.from_galaxies(half_light_radius_arcsec=0.2, **parts)
+    frame = replace(
+        ready.scene.sky_frame,
+        ra_deg=0.0,
+        dec_deg=0.0,
+        pm_east_mas_per_yr=0.0,
+        pm_north_mas_per_yr=0.0,
+    )
+    before = jaxedith.counts(ready, place, NOISY)
+    ready = eqx.tree_at(
+        lambda r: (
+            r.scene.dynamics.frame,
+            getattr(r.scene, kind),
+            r.telescope.observer,
+        ),
+        ready,
+        (frame, behind, FixedObserver(jnp.zeros(3))),
+        is_leaf=lambda x: x is None,
+    )
+    here = jaxedith.counts(ready, place, NOISY)
+    assert here.status == before.status | SOURCE_LEFT_OUT
+    assert not is_unknown(here.status)
+    np.testing.assert_allclose(here.background, before.background, rtol=1e-12)
+    dark = eqx.tree_at(
+        lambda r: getattr(r.scene, kind).valid, ready, jnp.array([False])
+    )
+    assert jaxedith.counts(dark, place, NOISY).status == before.status
