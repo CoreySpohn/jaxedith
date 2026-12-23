@@ -237,6 +237,7 @@ def _require_followed(ready: PreparedExposure) -> None:
         "a noise of its own": ready.noise is not None,
         "a displaced detector": ready.instrument.pose is not None,
         "a mirror command": ready.command is not None,
+        "a known history of the wavefront": ready.telescope.history is not None,
         "a wavefront that drifts or has unnamed errors": (
             ready.telescope.drift is not None or bool(ready.telescope.unknown)
         ),
@@ -283,8 +284,8 @@ def counts(
 
     Raises:
         TypeError: For optics that make images.
-        ValueError: For an exposure with a camera, a drift, a mirror command, a
-            displaced detector or a noise of its own.
+        ValueError: For an exposure with a camera, a drift, a known history of the
+            wavefront, a mirror command, a displaced detector or a noise of its own.
     """
     _require_followed(ready)
     return _counts(ready, as_float_leaf(offset_arcsec), subtraction)
