@@ -61,8 +61,8 @@ The pinned cases hold term by term. What differs has these causes.
 
 The star is on the mask, and its size is the one for which the starlight was worked
 out: the angular diameter of the scene's star does not change it. A pointing offset, a
-drifting or unnamed wavefront error, a mirror command, a displaced detector and a
-camera are refused. Take an optic that makes images.
+drifting or unnamed wavefront error, a known history of the wavefront, a mirror command, a
+displaced detector and a camera are refused. Take an optic that makes images.
 
 The core is coronagraphoto's `IdealCircle`: no pixel blurs its edge, so charge diffusion
 and pixel coupling move no light across it. The flat field, dark charge and reads are

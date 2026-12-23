@@ -29,6 +29,7 @@ from hwoutils.status import (
 from optixstuff import FramePlan, Pointing
 from optixstuff.aperture_table import IdealCircle
 from optixstuff.grids import Frame, PixelGrid
+from optixstuff.history import WavefrontHistory
 from optixstuff.light import BandRule
 from optixstuff.spectral import Band, Transmission
 from optixstuff.toy_optics import ToyCoronagraph
@@ -338,6 +339,10 @@ def test_what_published_numbers_cannot_answer_is_refused():
     with pytest.raises(Exception, match="star on the mask"):
         jaxedith.counts(ready(design, detector, (5.0, 0.0)), offset, NOISY)
     numbers = ready(design, detector)
+    past = WavefrontHistory(("tip",), [0.0, 1e6], jnp.zeros((2, 1)), "linear")
+    moved = replace(numbers, telescope=replace(numbers.telescope, history=past))
+    with pytest.raises(ValueError, match="cannot follow a known history"):
+        jaxedith.counts(moved, offset, NOISY)
     far = jaxedith.counts(numbers, jnp.array([11 * LOD, 0.0]), NOISY)
     assert far.status == OUT_OF_CALIBRATION_DOMAIN
     assert jnp.isnan(far.visit_time_s(jnp.ones(2), 7.0))
