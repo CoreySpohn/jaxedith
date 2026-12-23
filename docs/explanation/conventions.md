@@ -55,3 +55,7 @@ The star is on the mask, and its size is the one for which the starlight was wor
 out: the angular diameter of the scene's star does not change it. A pointing offset, a
 drifting or unnamed wavefront error, a mirror command, a displaced detector, a camera
 and a disk around a tabulated star are refused. Take an optic that makes images.
+
+The core is coronagraphoto's `IdealCircle`: no pixel blurs its edge, so charge diffusion
+and pixel coupling move no light across it. The flat field, dark charge and reads are
+those of the detector's middle pixel.
