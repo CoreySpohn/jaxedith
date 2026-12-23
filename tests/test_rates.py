@@ -108,9 +108,7 @@ def _sky(frame, transmission=SKY):
 def _scene(*, disk=True, zodi=True, diameter_arcsec=0.0):
     wavelengths = jnp.array([300.0, 900.0])
     model = GridPhysicalModel(
-        wavelengths,
-        jnp.array([0.0, 180.0]),
-        jnp.full((1, 2, 2), 1e-10),
+        wavelengths, jnp.array([0.0, 180.0]), jnp.full((1, 2, 2), 1e-10), held="linear"
     )
     return Scene.from_classical(
         FlatStar(flux_phot_per_nm_m2=FLUX, fixed_diameter_arcsec=diameter_arcsec),
@@ -1274,8 +1272,12 @@ def _two_planet_scene():
     wavelengths = jnp.array([300.0, 900.0])
     angles = jnp.array([0.0, 180.0])
     models = (
-        GridPhysicalModel(wavelengths, angles, jnp.full((1, 2, 2), 1e-10)),
-        GridPhysicalModel(wavelengths, angles, jnp.full((1, 2, 2), 4e-10)),
+        GridPhysicalModel(
+            wavelengths, angles, jnp.full((1, 2, 2), 1e-10), held="linear"
+        ),
+        GridPhysicalModel(
+            wavelengths, angles, jnp.full((1, 2, 2), 4e-10), held="linear"
+        ),
     )
     return Scene.from_classical(
         FlatStar(flux_phot_per_nm_m2=FLUX),

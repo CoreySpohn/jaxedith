@@ -173,6 +173,7 @@ class ScalarCase:
             jnp.array([100.0, 3000.0]),
             jnp.array([0.0, 180.0]),
             jnp.full((1, 2, 2), 1e-10),
+            held="linear",
         )
         per_m2_sr = CM2_PER_M2 / SR_PER_ARCSEC2
         return Scene.from_classical(
@@ -192,7 +193,9 @@ class ScalarCase:
             M0_rad=0.0,
             disk=ConstantDisk(self.exozodi_sb * per_m2_sr),
             local_zodi=PrecomputedZodi(
-                np.array([100.0, 3000.0]), np.full(2, self.zodi_sb * per_m2_sr)
+                np.array([100.0, 3000.0]),
+                np.full(2, self.zodi_sb * per_m2_sr),
+                held="linear",
             ),
         )
 

@@ -126,7 +126,7 @@ def _line_star(flux_scale=1.0):
         flux_density_jy=jnp.stack(
             [flux, flux * (1.0 + 0.3 * np.cos(KNOTS_NM / 37.0))], axis=1
         ),
-        interpolation_method="linear",
+        held="linear",
         flux_scale=flux_scale,
     )
 
@@ -139,7 +139,7 @@ def _contrast(nm):
 
 def _scene(star=None, *, disk=False):
     model = TimeSeriesPhysicalModel(
-        PLANET_NM, np.zeros(1), _contrast(PLANET_NM)[None, :, None]
+        PLANET_NM, np.zeros(1), _contrast(PLANET_NM)[None, :, None], held="linear"
     )
     return Scene.from_classical(
         _line_star() if star is None else star,
