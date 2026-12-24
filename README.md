@@ -103,11 +103,11 @@ ready = prepare({"star": scene}, observatory, exposure)
 # 3. The counts at the planet's place, and the time of a visit.
 seen = sources(ready.scene, ready.passband, ready.start_s, ready.stop_s)
 subtraction = Subtraction(
-    star_residual=design.residual_share(1e-12, 3.0),
+    star_contrast=1e-12,
     disk_residual=0.0,
     rolls=2,
     reference_share=0.0,
-    basis="a floor of 1e-12 in the contrast of the design",
+    basis="a floor of 1e-12 in the core",
 )
 here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
 time_s = here.visit_time_s(seen.flux[1], snr=7.0)

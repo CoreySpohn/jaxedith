@@ -280,7 +280,7 @@ def test_numbers_read_off_an_optic_give_the_counts_of_its_image():
     )
     numbers = ready(design, detector)
     flux = jnp.full(2, 1.0)
-    for separation, seen in zip(separations, images, strict=True):
+    for at, (separation, seen) in enumerate(zip(separations, images, strict=True)):
         here = jaxedith.counts(numbers, jnp.array([separation * LOD, 0.0]), NOISY)
         for name in ("background", "read", "reference"):
             np.testing.assert_allclose(
@@ -289,6 +289,9 @@ def test_numbers_read_off_an_optic_give_the_counts_of_its_image():
         np.testing.assert_allclose(
             here.visit_time_s(flux, 7.0), seen.visit_time_s(flux, 7.0), rtol=1e-9
         )
+        # A contrast that stays counts from the light that a planet has in the core.
+        raw = here.background[0, 0] / here.star_as_planet
+        np.testing.assert_allclose(raw, design.starlight[at], rtol=1e-9)
 
 
 NUMBERS = dict(
@@ -309,7 +312,6 @@ def test_each_statement_of_starlight_gives_its_own_share():
     assert by(**NUMBERS, core_contrast=1e-10).at(at)[2] == pytest.approx(3e-11)
     peak = by(**NUMBERS, peak_contrast=1e-10, peak_throughput_lod2=0.25)
     assert peak.at(at)[2] == pytest.approx(1e-10 * 0.25 * 2.0)
-    assert peak.residual_share(2e-12, at) == pytest.approx(0.02)
 
 
 @pytest.mark.parametrize(
