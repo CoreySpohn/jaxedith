@@ -24,7 +24,9 @@ pixels in the core and their noise stay. `area_m2` then stays that of the mirror
 ## Noise floors and references
 
 `Subtraction.star_residual` is the floor as a share of the mean starlight in the core,
-and `disk_residual` the same for the dust.
+and `disk_residual` the same for the dust. `star_contrast` states the floor as a contrast:
+the flux of a planet that gives as many counts in the core, over the flux of the star. It is
+in the unit of `core_contrast`.
 
 | Code | `star_residual` | `disk_residual` | reference |
 |---|---|---|---|
@@ -32,8 +34,9 @@ and `disk_residual` the same for the dust.
 | pyEDITH | `1 / ppf` (`noisefloor / Istar`) | `1 / ez_ppf` | `rolls=2` |
 | EXOSIMS characterization | `ppFact * stabilityFact` | 0 | `rolls=1, reference_share=0` |
 
-A floor stated as a contrast, in the same way as the design states its starlight, is
-turned into a share by `design.residual_share(floor, separation_lod)`.
+A floor in the unit of another statement of the starlight, divided by the design's own value
+at the planet's separation, is `star_residual`. A floor in the unit of `peak_contrast`, times
+`peak_throughput_lod2 * core_area_lod2 / core_throughput`, is `star_contrast`.
 
 **EXOSIMS detection mode cannot be expressed.** It leaves the planet's own shot noise
 out of the variance, and `Counts` always counts it, since a detector records it.

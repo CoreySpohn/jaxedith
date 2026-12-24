@@ -177,22 +177,6 @@ class PublishedCoronagraph(AbstractOptics):
             leaked = leaked * read(self.peak_throughput_lod2) * area
         return throughput, area, leaked, read(self.sky_transmission)
 
-    def residual_share(
-        self, floor_contrast: ArrayLike, separation_lod: ArrayLike
-    ) -> Array:
-        """Turn a noise floor stated as a contrast into ``star_residual``.
-
-        Args:
-            floor_contrast: The floor, in the same way as this design states the
-                starlight.
-            separation_lod: Where the planet is.
-
-        Returns:
-            The floor as a share of the starlight in the core.
-        """
-        raw = jnp.interp(separation_lod, self.separation_lod, self.starlight)
-        return as_float_leaf(floor_contrast) / raw
-
     @property
     def support(self):
         """Refuse: without an image there is no reach of light."""
@@ -325,8 +309,8 @@ def _counts(ready, offset_arcsec, subtraction):
     middle = (ready.start_s + ready.stop_s) / 2
 
     window_s, observer = (ready.start_s, ready.stop_s), telescope.observer
-    star = sources(scene, passband, *window_s, observer).flux[0]
-    star = leaked * jnp.sum(per_flux * star)
+    star_flux = sources(scene, passband, *window_s, observer).flux[0]
+    star = leaked * jnp.sum(per_flux * star_flux)
     even = omega_sr * per_flux
     disk = local = thermal = jnp.zeros(())
     if scene.disk is not None:
@@ -350,6 +334,7 @@ def _counts(ready, offset_arcsec, subtraction):
         light,
         pixels,
         throughput * per_flux,
+        star_flux,
         throughput / jnp.max(design.core_throughput),
         subtraction,
         status,
