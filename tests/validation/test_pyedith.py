@@ -2,8 +2,9 @@
 
 Cross-code benchmark of the AYO and pyEDITH arithmetic: the same scalar
 inputs go into pyEDITH (generated once, stored in ``tests/data``) and into
-``jaxedith.rates`` with ``optixstuff.exposure_time``, and every count rate and
-the science time are compared. No coronagraph model is involved: the curves
+``jaxedith.counts``, whose ``visit_time_s`` solves for the time, and every count
+rate and the science time are compared. It says that two codes agree, not that
+either is right. No coronagraph model is involved: the curves
 are constants, so the tests exercise the product of area, throughput, flux,
 bandwidth and aperture, the unit conversions, the detector term and the time
 equation.
@@ -199,7 +200,7 @@ def test_read_noise_differs_by_the_two_frame_times_not_by_arithmetic():
 
     Basis: exact algebra, rtol 1e-12. pyEDITH divides the read variance by its
     read time and the clock-induced charge by the photon-counting time;
-    optixstuff has one frame time for both. The predicted gap is
+    a frame plan has one frame time for both. The predicted gap is
     ``n_pix RN**2 (1 / t_frame - 1 / t_read)`` on the detector rate, carried to
     the time through the AYO equation; pyEDITH's own rate is reproduced by the
     legacy reference to 1e-12 first, so the gap is a convention, not an error.
