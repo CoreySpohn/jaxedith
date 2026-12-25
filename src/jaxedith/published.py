@@ -269,6 +269,7 @@ def counts(
         TypeError: For optics that make images.
         ValueError: For an exposure with a camera, a drift, a known history of the
             wavefront, a mirror command, a displaced detector or a noise of its own.
+        RuntimeError: For an exposure with a pointing offset.
     """
     _require_followed(ready)
     return _counts(ready, as_float_leaf(offset_arcsec), subtraction)
