@@ -14,7 +14,7 @@ from coronagraphoto.aperture_counts import Counts, Subtraction
 from coronagraphoto.exposure import PreparedExposure
 from coronagraphoto.ideal_aperture import ideal_counts
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
-from hwoutils.leaves import as_float_leaf, is_concrete, require_range
+from hwoutils.leaves import as_float_leaf, require_increasing, require_range
 from hwoutils.status import (
     BLUR_LEFT_OUT,
     OUT_OF_CALIBRATION_DOMAIN,
@@ -132,8 +132,7 @@ class PublishedCoronagraph(AbstractOptics):
         separation = as_float_leaf(jnp.atleast_1d(jnp.asarray(separation_lod)))
         if separation.ndim != 1:
             raise ValueError("separation_lod must be a list of separations")
-        if is_concrete(separation) and np.any(np.diff(np.asarray(separation)) <= 0):
-            raise ValueError("separation_lod must rise")
+        require_increasing("separation_lod", separation)
 
         def curve(name, value, high=np.inf):
             value = as_float_leaf(value)

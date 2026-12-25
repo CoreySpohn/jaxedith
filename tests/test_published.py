@@ -329,6 +329,15 @@ def test_starlight_without_a_stated_convention_is_refused(starlight):
         jaxedith.PublishedCoronagraph(**NUMBERS, **starlight)
 
 
+@pytest.mark.parametrize("places", [[10.0, 2.0], [2.0, np.nan], [2.0, np.inf]])
+def test_separations_that_do_not_rise_are_refused(places):
+    """Fails if a place that is not a number passes, and the curves read NaN."""
+    with pytest.raises(ValueError, match="separation_lod"):
+        jaxedith.PublishedCoronagraph(
+            **NUMBERS | {"separation_lod": places}, intensity_lod2=1e-10
+        )
+
+
 def test_what_published_numbers_cannot_answer_is_refused():
     """Fails if an image, a pointing offset or a far planet gets a number."""
     _, detector = live_optic()
