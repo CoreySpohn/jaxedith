@@ -29,7 +29,6 @@ from hwoutils.status import (
 from optixstuff import FramePlan, Pointing
 from optixstuff.aperture_table import IdealCircle
 from optixstuff.grids import Frame, PixelGrid
-from optixstuff.history import WavefrontHistory
 from optixstuff.light import BandRule
 from optixstuff.spectral import Band, Transmission
 from optixstuff.toy_optics import ToyCoronagraph
@@ -105,19 +104,21 @@ def test_time_of_a_planet_by_hand(contrast):
     np.testing.assert_allclose(here.visit_time_s(flux, 7.0), want, rtol=1e-6)
 
 
-WARM_K, EMISSIVITY, SLOPE = 800.0, (0.1, 0.02), 5.0
+WARM_K, EMISSIVITY, SLOPE, RISE = 800.0, (0.1, 0.02), 5.0, 0.01
+AT = 0.6, 0.8  # direction of the planet, east and north
 
 
 def sized(one, diameter_m):
-    """The case's exposure with a warm mirror on either side and a sloping disk."""
+    """The case with a warm mirror on either side, and a disk that varies."""
     warm = tuple(WarmSurface(WARM_K, share) for share in EMISSIVITY)
-    return one.ready(50.0, diameter_m=diameter_m, warm=warm, disk_slope=SLOPE)
+    disk = dict(disk_slope=SLOPE, disk_rise_per_s=RISE)
+    return one.ready(50.0, diameter_m=diameter_m, warm=warm, **disk)
 
 
 def time_of(one, ready, diameter_m):
     """The visit time at S/N 7 with the mirror magnified to ``diameter_m``."""
     ready = eqx.tree_at(lambda r: r.telescope.diameter_m, ready, diameter_m)
-    place = jnp.array([one.separation_arcsec, 0.0])
+    place = one.separation_arcsec * jnp.array(AT)
     here = jaxedith.counts(ready, place, replace(NOISY, star_residual=1e-3))
     flux = jnp.array([one.contrast * one.star_flux * 1e4])
     return here.visit_time_s(flux, 7.0)
@@ -139,7 +140,8 @@ def test_time_against_the_mirror_by_hand(diameter_m):
     planet = seen * 100.0e4 * 1e-8 * 0.3
     star = seen * 100.0e4 * 1e-10 * 2.0
     sky = seen * 1.0e4 * omega_arcsec2 * 0.6
-    local, disk = sky * 1e-5, sky * 3e-5 * (1 + SLOPE * 0.1)
+    # The disk is that of the middle of the exposure.
+    local, disk = sky * 1e-5, sky * 3e-5 * (1 + SLOPE * 0.1 * AT[0] + RISE * 25.0)
     # The glow is the mean over the band, 450 to 550 nm, and not its middle.
     unit, weight = np.polynomial.legendre.leggauss(12)
     m = (500 + 50 * unit) * 1e-9
@@ -165,12 +167,15 @@ def test_the_time_has_a_slope_in_the_diameter():
 
 
 def test_a_smaller_mirror_brings_the_planet_inside_the_working_angle():
-    """Fails if the working angle is read on the sky and not in the drawing."""
+    """Fails if the working angle is read on the sky and not in the drawing.
+
+    The planet lies between east and north, so both count.
+    """
     one = case()
     ready = eqx.tree_at(
         lambda r: r.instrument.optics.iwa_lod, sized(one, 6.5), jnp.asarray(5.0)
     )
-    place = jnp.array([one.separation_arcsec, 0.0])
+    place = one.separation_arcsec * jnp.array(AT)
     for diameter_m, status in ((6.5, 0), (4.0, OUT_OF_CALIBRATION_DOMAIN)):
         here = eqx.tree_at(lambda r: r.telescope.diameter_m, ready, diameter_m)
         assert jaxedith.counts(here, place, NOISY).status == status
@@ -329,31 +334,56 @@ def test_starlight_without_a_stated_convention_is_refused(starlight):
         jaxedith.PublishedCoronagraph(**NUMBERS, **starlight)
 
 
-@pytest.mark.parametrize("places", [[10.0, 2.0], [2.0, np.nan], [2.0, np.inf]])
-def test_separations_that_do_not_rise_are_refused(places):
-    """Fails if a place that is not a number passes, and the curves read NaN."""
-    with pytest.raises(ValueError, match="separation_lod"):
-        jaxedith.PublishedCoronagraph(
-            **NUMBERS | {"separation_lod": places}, intensity_lod2=1e-10
-        )
+@pytest.mark.parametrize(
+    ("name", "wrong", "message"),
+    [
+        ("separation_lod", [10.0, 2.0], "separation_lod"),
+        ("separation_lod", [2.0, np.nan], "separation_lod"),
+        ("separation_lod", [2.0, np.inf], "separation_lod"),
+        ("core_throughput", 40.0, "core_throughput must be finite and in"),
+        ("sky_transmission", 70.0, "sky_transmission must be finite and in"),
+        ("core_area_lod2", [2.0], "one number or match"),
+        ("diameter_m", 0.0, "diameter_m must be positive"),
+    ],
+)
+def test_numbers_that_no_coronagraph_has_are_refused(name, wrong, message):
+    """Fails if a curve reads NaN, or a share in percent passes as a hundredfold."""
+    with pytest.raises(ValueError, match=message):
+        jaxedith.PublishedCoronagraph(**NUMBERS | {name: wrong}, intensity_lod2=1e-10)
 
 
 def test_what_published_numbers_cannot_answer_is_refused():
     """Fails if an image, a pointing offset or a far planet gets a number."""
     _, detector = live_optic()
     design = jaxedith.PublishedCoronagraph(**NUMBERS, core_contrast=1e-10)
-    with pytest.raises(NotImplementedError, match="no image"):
-        design.lattice(detector.grid)
+    nodes = [525.0], detector.grid
+    for image in (
+        lambda: design.lattice(detector.grid),
+        lambda: design.columns([0.0, 0.0], 0.0, *nodes),
+        lambda: design.uniform([1.0], *nodes),
+    ):
+        with pytest.raises(NotImplementedError, match="no image"):
+            image()
     offset = jnp.array([3 * LOD, 0.0])
     with pytest.raises(TypeError, match="image"):
         jaxedith.counts(ready(live_optic()[0], detector), offset, NOISY)
     with pytest.raises(Exception, match="star on the mask"):
         jaxedith.counts(ready(design, detector, (5.0, 0.0)), offset, NOISY)
     numbers = ready(design, detector)
-    past = WavefrontHistory(("tip",), [0.0, 1e6], jnp.zeros((2, 1)), "linear")
-    moved = replace(numbers, telescope=replace(numbers.telescope, history=past))
-    with pytest.raises(ValueError, match="cannot follow a known history"):
-        jaxedith.counts(moved, offset, NOISY)
+    empty = lambda x: x is None or (isinstance(x, dict) and not x)  # noqa: E731
+    for part, what in (
+        (lambda r: r.telescope.history, "a known history"),
+        (lambda r: r.telescope.drift, "a wavefront that drifts"),
+        (lambda r: r.telescope.unknown, "a wavefront that drifts or has unnamed"),
+        (lambda r: r.command, "a mirror command"),
+        (lambda r: r.noise, "a noise of its own"),
+        (lambda r: r.instrument.camera, "a camera"),
+        (lambda r: r.instrument.pose, "a displaced detector"),
+    ):
+        # What it holds does not matter: numbers have no place for any of them.
+        more = eqx.tree_at(part, numbers, {"a": 1.0}, is_leaf=empty)
+        with pytest.raises(ValueError, match=f"cannot follow {what}"):
+            jaxedith.counts(more, offset, NOISY)
     far = jaxedith.counts(numbers, jnp.array([11 * LOD, 0.0]), NOISY)
     assert far.status == OUT_OF_CALIBRATION_DOMAIN
     assert jnp.isnan(far.visit_time_s(jnp.ones(2), 7.0))
@@ -371,7 +401,11 @@ def test_what_published_numbers_cannot_answer_is_refused():
     ids=["diffusion", "coupling"],
 )
 def test_a_detector_that_spreads_charge_is_marked(spread):
-    """Fails if an answer hides that the planet's charge leaves the core."""
+    """Fails if an answer hides that the planet's charge leaves the core.
+
+    Of a planet at 3 lambda/D the core gets 0.225 of the light, and 0.4 at the best
+    place.
+    """
     _, detector = live_optic()
     design = jaxedith.PublishedCoronagraph(**NUMBERS, core_contrast=1e-10)
     place = jnp.array([3 * LOD, 0.0])
@@ -380,6 +414,7 @@ def test_a_detector_that_spreads_charge_is_marked(spread):
     marked = jaxedith.counts(ready(design, blurred), place, NOISY)
     assert sharp.status == 0 and marked.status == BLUR_LEFT_OUT
     np.testing.assert_allclose(marked.background, sharp.background, rtol=1e-12)
+    np.testing.assert_allclose(sharp.passed, 0.225 / 0.4, rtol=1e-12)
 
 
 def test_the_noise_is_that_of_coronagraphoto(monkeypatch):
@@ -421,16 +456,18 @@ def test_what_stands_behind_the_target_marks_every_planet(kind):
     """Fails if light that has no place in published numbers is left out in silence.
 
     The wings of a star can outshine a planet far from it, so the distance does not
-    matter. The numbers stay those of the scene without it, and stay usable. A slot
-    without a star marks nothing.
+    matter. The numbers stay those of the scene without it, and stay usable. One star
+    beside an empty slot is enough, and two empty slots mark nothing.
     """
     one = case()
     ready, place = one.ready(50.0), jnp.array([one.separation_arcsec, 0.0])
-    parts = dict(east_arcsec=[3.0], north_arcsec=[0.0], spectra=[FlatStar(1e3)])
+    parts = dict(east_arcsec=[3.0, 4.0], north_arcsec=[0.0, 0.0])
+    parts["spectra"] = [FlatStar(1e3), FlatStar(1e3)]
     if kind == "field_sources":
         behind = FieldSources.from_sources(**parts)
     else:
         behind = FieldGalaxies.from_galaxies(half_light_radius_arcsec=0.2, **parts)
+    behind = eqx.tree_at(lambda b: b.valid, behind, jnp.array([True, False]))
     frame = replace(
         ready.scene.sky_frame,
         ra_deg=0.0,
@@ -454,6 +491,6 @@ def test_what_stands_behind_the_target_marks_every_planet(kind):
     assert not is_unknown(here.status)
     np.testing.assert_allclose(here.background, before.background, rtol=1e-12)
     dark = eqx.tree_at(
-        lambda r: getattr(r.scene, kind).valid, ready, jnp.array([False])
+        lambda r: getattr(r.scene, kind).valid, ready, jnp.zeros(2, bool)
     )
     assert jaxedith.counts(dark, place, NOISY).status == before.status
