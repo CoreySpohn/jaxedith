@@ -324,7 +324,10 @@ def _counts(ready, offset_arcsec, subtraction):
 
     pixels = area * lod_arcsec**2 / detector.grid.pixel_area
     none = jnp.zeros(())
-    light = jnp.stack((star, none, disk, local, thermal, none)) / pixels
+    # A closed core has no pixels, hence no charge and no reads.
+    light = jnp.stack((star, none, disk, local, thermal, none))
+    light = light / jnp.where(pixels == 0, 1.0, pixels)
+    best = jnp.max(design.core_throughput)
     return ideal_counts(
         detector,
         plan,
@@ -332,7 +335,7 @@ def _counts(ready, offset_arcsec, subtraction):
         pixels,
         throughput * per_flux,
         star_flux,
-        throughput / jnp.max(design.core_throughput),
+        throughput / jnp.where(best == 0, 1.0, best),
         subtraction,
         status,
     )

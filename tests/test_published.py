@@ -21,6 +21,7 @@ from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.constants import arcsec2rad, c, h, k_B
 from hwoutils.status import (
     BLUR_LEFT_OUT,
+    HIDDEN,
     NONFINITE,
     OUT_OF_CALIBRATION_DOMAIN,
     SOURCE_LEFT_OUT,
@@ -350,6 +351,21 @@ def test_numbers_that_no_coronagraph_has_are_refused(name, wrong, message):
     """Fails if a curve reads NaN, or a share in percent passes as a hundredfold."""
     with pytest.raises(ValueError, match=message):
         jaxedith.PublishedCoronagraph(**NUMBERS | {name: wrong}, intensity_lod2=1e-10)
+
+
+def test_closed_core():
+    """No planet light can enter a core of zero area and throughput."""
+    design = jaxedith.PublishedCoronagraph(
+        **(NUMBERS | dict(core_area_lod2=0.0, core_throughput=0.0)),
+        intensity_lod2=1e-10,
+    )
+    _, detector = live_optic()
+    here = jaxedith.counts(ready(design, detector), jnp.array([3 * LOD, 0.0]), NOISY)
+    flux = jnp.ones(2)
+    assert here.passed == 0
+    assert here.snr(flux, 1.0) == 0
+    assert jnp.isposinf(here.visit_time_s(flux, 5.0))
+    assert here.reason(flux, 5.0) & HIDDEN
 
 
 def test_what_published_numbers_cannot_answer_is_refused():
