@@ -22,6 +22,7 @@ from coronagraphoto.observatory import Instrument, Observatory, Telescope
 from hwoutils.constants import arcsec2rad, c, h, k_B
 from hwoutils.status import (
     BLUR_LEFT_OUT,
+    NONFINITE,
     OUT_OF_CALIBRATION_DOMAIN,
     SOURCE_LEFT_OUT,
     is_unknown,
@@ -384,9 +385,12 @@ def test_what_published_numbers_cannot_answer_is_refused():
         more = eqx.tree_at(part, numbers, {"a": 1.0}, is_leaf=empty)
         with pytest.raises(ValueError, match=f"cannot follow {what}"):
             jaxedith.counts(more, offset, NOISY)
-    far = jaxedith.counts(numbers, jnp.array([11 * LOD, 0.0]), NOISY)
-    assert far.status == OUT_OF_CALIBRATION_DOMAIN
-    assert jnp.isnan(far.visit_time_s(jnp.ones(2), 7.0))
+    # A place that is no number is not the star, also where the numbers hold on it.
+    inner = eqx.tree_at(lambda r: r.instrument.optics.iwa_lod, numbers, jnp.zeros(()))
+    for where, x, more in ((numbers, 11 * LOD, 0), (inner, jnp.nan, NONFINITE)):
+        far = jaxedith.counts(where, jnp.array([x, 0.0]), NOISY)
+        assert far.status == OUT_OF_CALIBRATION_DOMAIN | more
+        assert jnp.isnan(far.visit_time_s(jnp.ones(2), 7.0))
 
 
 @pytest.mark.parametrize(

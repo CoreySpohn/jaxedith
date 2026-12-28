@@ -15,6 +15,7 @@ from coronagraphoto.exposure import PreparedExposure
 from coronagraphoto.ideal_aperture import ideal_counts
 from hwoutils.conversions import arcsec_to_rad, lambda_d_to_arcsec
 from hwoutils.leaves import as_float_leaf, require_increasing, require_range
+from hwoutils.numerics import safe_hypot
 from hwoutils.status import (
     BLUR_LEFT_OUT,
     OUT_OF_CALIBRATION_DOMAIN,
@@ -286,11 +287,7 @@ def _counts(ready, offset_arcsec, subtraction):
         "published numbers hold for a star on the mask: take away the pointing offset",
     )
     lod_arcsec = lambda_d_to_arcsec(1.0, rule.band.center_nm, design.diameter_m)
-    east, north = offset_arcsec
-    # A derivative at the star is zero.
-    square = east**2 + north**2
-    apart = jnp.where(square > 0, jnp.sqrt(jnp.where(square > 0, square, 1.0)), 0.0)
-    separation = ready.magnified(apart) / lod_arcsec
+    separation = ready.magnified(safe_hypot(*offset_arcsec)) / lod_arcsec
     throughput, area, leaked, sky = design.at(separation)
     held = (separation >= design.iwa_lod) & (separation <= design.owa_lod)
     status = jnp.where(held, 0, OUT_OF_CALIBRATION_DOMAIN)
