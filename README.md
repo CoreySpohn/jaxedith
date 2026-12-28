@@ -11,6 +11,7 @@ sum of its own.
 ## Usage
 
 ```python
+import jax
 import jax.numpy as jnp
 from chargedup import IntegratingDetector as Hardware
 from chargedup.integration import IntegratingDetector
@@ -26,6 +27,8 @@ from skyscapes.physical_model import GridPhysicalModel
 from skyscapes.scene import FlatStar, Planet, PrecomputedZodi, Scene
 
 import jaxedith
+
+jax.config.update("jax_enable_x64", True)
 
 # 1. The coronagraph, as a table of a paper states it.
 design = jaxedith.PublishedCoronagraph(
@@ -53,7 +56,7 @@ chip = IntegratingDetector(
 )
 band = Band(500.0, 600.0)
 observatory = Observatory(
-    Telescope(30.0),
+    Telescope(area_m2=30.0),  # the open area of the 6.5 m mirror, not its diameter
     {"chip": chip},
     {
         "imager": Instrument(
@@ -111,8 +114,13 @@ subtraction = Subtraction(
 )
 here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
 time_s = here.visit_time_s(seen.flux[1], snr=7.0)
-assert here.status == 0 and time_s > 0
+assert here.status == 0 and jnp.isfinite(time_s)
+assert jnp.isclose(here.snr(seen.flux[1], time_s), 7.0)
 ```
+
+`time_s` is the whole visit, both rolls together. A camera takes whole frames, so round each roll up
+to one. The time is infinite where no visit reaches the ratio, and NaN where something in the sum is
+unknown. `here.reason(seen.flux[1], 7.0)` then says why, as a status word.
 
 ### Time against the mirror's diameter
 
@@ -124,7 +132,7 @@ is drawn (here 6.5 m). Prepare once, then map over diameters:
 import equinox as eqx
 import jax
 
-mirror = Telescope(30.0, diameter_m=6.5)
+mirror = Telescope(area_m2=30.0, diameter_m=6.5)
 drawn = prepare({"star": scene}, eqx.tree_at(lambda o: o.telescope, observatory, mirror), exposure)
 
 
