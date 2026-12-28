@@ -13,7 +13,7 @@ sum of its own.
 ```python
 import jax
 import jax.numpy as jnp
-from chargedup import IntegratingDetector as Hardware
+from chargedup import DetectorHardware
 from chargedup.integration import IntegratingDetector
 from coronagraphoto.aperture_counts import Subtraction
 from coronagraphoto.exposure import Exposure, prepare
@@ -43,7 +43,7 @@ design = jaxedith.PublishedCoronagraph(
 
 # 2. Telescope, detector, instrument and exposure, as for an image.
 chip = IntegratingDetector(
-    Hardware(
+    DetectorHardware(
         pixel_scale_arcsec=0.008,
         shape=(8, 8),
         qe=0.8,
@@ -133,7 +133,9 @@ import equinox as eqx
 import jax
 
 mirror = Telescope(area_m2=30.0, diameter_m=6.5)
-drawn = prepare({"star": scene}, eqx.tree_at(lambda o: o.telescope, observatory, mirror), exposure)
+drawn = prepare(
+    {"star": scene}, eqx.tree_at(lambda o: o.telescope, observatory, mirror), exposure
+)
 
 
 def time_at(diameter_m):

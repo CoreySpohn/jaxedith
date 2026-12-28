@@ -9,8 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from chargedup import ChargeResponse, InterpixelCapacitance
-from chargedup import IntegratingDetector as Hardware
+from chargedup import ChargeResponse, DetectorHardware, InterpixelCapacitance
 from chargedup.integration import IntegratingDetector
 from coronagraphoto.aperture_counts import (
     Subtraction,
@@ -185,7 +184,7 @@ def test_a_smaller_mirror_brings_the_planet_inside_the_working_angle():
 def live_optic(**spread):
     """A toy coronagraph behind half of the light, a warm mirror and a noisy chip."""
     optics = ToyCoronagraph(BAND, 6.5, 12 * LOD, stop=0.75, order=48)
-    hardware = Hardware(
+    hardware = DetectorHardware(
         pixel_scale_arcsec=PIXEL,
         shape=(33, 33),
         qe=0.8,

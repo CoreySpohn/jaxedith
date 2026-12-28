@@ -16,7 +16,7 @@ from pathlib import Path
 import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
-from chargedup import IntegratingDetector as Hardware
+from chargedup import DetectorHardware
 from chargedup.integration import IntegratingDetector
 from coronagraphoto.aperture_counts import BACKGROUND, Subtraction
 from coronagraphoto.exposure import Exposure, prepare
@@ -172,7 +172,7 @@ class ScalarCase:
     def detector(self, *, read_noise=None):
         """The detector whose pixel count in the aperture is ``n_pix``."""
         pixel = self.lod_arcsec * math.sqrt(self.core_area_lod2 / self.n_pix)
-        hardware = Hardware(
+        hardware = DetectorHardware(
             pixel_scale_arcsec=pixel,
             shape=(8, 8),
             qe=self.qe,
