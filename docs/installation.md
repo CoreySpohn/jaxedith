@@ -1,11 +1,13 @@
 # Installation
 
+jaxedith needs Python 3.12 or later.
+
 ```bash
 pip install jaxedith
 ```
 
-This pulls in jaxedith and its JAX-CPU dependencies. For most ETC
-work (yield curves, sensitivity sweeps, retrievals) the CPU
+This pulls in jaxedith and its JAX-CPU dependencies. For most exposure time
+calculator (ETC) work (yield curves, sensitivity sweeps, retrievals) the CPU
 build is fast enough.
 
 ## GPU install
@@ -23,10 +25,8 @@ for shared-system caveats and CUDA-runtime troubleshooting.
 
 ## Sibling libraries
 
-The reader requires the photon scene, aperture performance, shared-grid and
-detector contracts described in the README. This branch is tested against
-coordinated unreleased versions; published dependency floors are not yet
-verified for those contracts.
+jaxedith works on objects of the sibling libraries below. The README example
+shows which classes it takes from each.
 
 | Package | Role |
 |---|---|
@@ -36,15 +36,18 @@ verified for those contracts.
 | `skyscapes` | Scene, local-zodi models, photon spectra and disk radiance |
 | `hwoutils` | Constants and conversions |
 
-Runtime dependencies also include JAX.
-Install test dependencies with:
+The runtime dependencies of jaxedith are these libraries except `chargedup`,
+together with JAX, jaxlib, Equinox and NumPy. The README example imports
+`chargedup`. Install it with `pip install chargedup`, or with the test
+dependencies:
 
 ```bash
 pip install 'jaxedith[test]'
 ```
 
-The comparison suite itself requires a source checkout; it is not shipped
-in the installed distributions.
+The comparison suite, the tests that hold jaxedith against the codes on the
+[conventions](explanation/conventions) page, requires a source checkout. It is
+not shipped in the installed distributions.
 
 ## Verifying the install
 

@@ -34,9 +34,10 @@ class PublishedCoronagraph(AbstractOptics):
     """The curves of a coronagraph as a paper or a yield code states them.
 
     Every curve is one number, or one for each entry of ``separation_lod``, read
-    linearly between them. lambda/D is that of the centre of the instrument's band and
-    of ``diameter_m``, the diameter that the publisher divided by. A share of starlight
-    is stated in exactly one of three ways, since the codes of the field differ.
+    linearly between them. Beyond the first and the last entry it keeps its end value.
+    lambda/D is that of the centre of the instrument's band and of ``diameter_m``, the
+    diameter that the publisher divided by. A share of starlight is stated in exactly
+    one of three ways, since the codes of the field differ.
 
     The star is on the mask, and its size is that for which the numbers were worked
     out. They hold at every wavelength of the band.
@@ -52,8 +53,9 @@ class PublishedCoronagraph(AbstractOptics):
         starlight: The curve of starlight as stated, see ``starlight_as``.
         peak_throughput_lod2: Peak of the planet's image, as a share of its photons per
             (lambda/D)^2, for ``peak_contrast``, else zero.
-        iwa_lod: Smallest separation that the numbers hold at.
-        owa_lod: Largest one.
+        iwa_lod: Smallest separation that the numbers hold at. It is not checked
+            against ``separation_lod`` or ``owa_lod``.
+        owa_lod: Largest one, also not checked.
         diameter_m: Diameter of the mirror as these numbers are drawn, in m: the D of
             their lambda/D. ``Telescope.diameter_m`` magnifies them to another mirror:
             the curves stay in lambda/D, so the core and the working angles shrink on
@@ -107,14 +109,19 @@ class PublishedCoronagraph(AbstractOptics):
                 (EXOSIMS).
             peak_contrast: Surface brightness of the starlight over that at the peak
                 of a planet's image (the raw contrast of AYO).
-            peak_throughput_lod2: That peak, needed with ``peak_contrast``.
+            peak_throughput_lod2: That peak, needed with ``peak_contrast`` and refused
+                without it.
             iwa_lod: Smallest separation, or the first of ``separation_lod``.
             owa_lod: Largest one, or the last of ``separation_lod``.
 
         Raises:
-            ValueError: For none or several statements of the starlight, a peak
-                contrast without the peak, curves of another length, or a value that
-                no coronagraph has.
+            ValueError: For none or several statements of the starlight, a
+                ``peak_contrast`` without ``peak_throughput_lod2`` or a
+                ``peak_throughput_lod2`` without ``peak_contrast``, separations that
+                are not one rising list, curves of another length, a value that no
+                coronagraph has (a curve below 0, or a ``core_throughput`` or
+                ``sky_transmission`` above 1), a ``diameter_m`` that is not positive,
+                or a ``basis`` that is empty or not text.
         """
         stated = {
             "intensity_lod2": intensity_lod2,
@@ -245,12 +252,17 @@ def counts(
         here = jaxedith.counts(ready, seen.offset_arcsec[1], subtraction)
         time_s = here.visit_time_s(seen.flux[1], snr=7.0)
 
+    Entry 0 of ``seen`` is the star. Here entry 1 is the planet.
+
     The star, the dust at the place, the local zodi, the warm surfaces and the dark
     charge are the background. Other planets are left out, as numbers without an image
     cannot place their light. So are stars and galaxies behind the target, and because
     the wings of one bright star can outshine a planet far from it, every planet of such
-    a scene is marked. The core takes ``core area / pixel area`` pixels, each
-    with the same light, so dark charge and reads are paid for all of them.
+    a scene is marked. The core takes ``core_area_lod2 * (lambda/D)**2 / pixel area``
+    pixels, with lambda/D in arcsec at the band centre and the design's
+    ``diameter_m``, and the pixel area in arcsec^2. So the number of pixels does not
+    change with ``Telescope.diameter_m``. Each pixel has the same light, so dark charge
+    and reads are paid for all of them.
 
     Args:
         ready: An exposure of an instrument whose optics are a
@@ -268,8 +280,9 @@ def counts(
 
     Raises:
         TypeError: For optics that make images.
-        ValueError: For an exposure with a camera, a drift, a known history of the
-            wavefront, a mirror command, a displaced detector or a noise of its own.
+        ValueError: For an exposure with a camera, a drift or unnamed errors of the
+            wavefront, a known history of the wavefront, a mirror command, a displaced
+            detector or a noise of its own.
         RuntimeError: For an exposure with a pointing offset.
     """
     _require_followed(ready)
