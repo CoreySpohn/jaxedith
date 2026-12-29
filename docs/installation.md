@@ -15,7 +15,7 @@ exposure-time grids, GPU acceleration helps. Install JAX with CUDA
 12:
 
 ```bash
-pip install jaxedith jax[cuda12]
+pip install jaxedith "jax[cuda12]"
 ```
 
 See the [JAX installation guide](https://docs.jax.dev/en/latest/installation.html)
