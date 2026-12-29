@@ -13,6 +13,15 @@ Every community divides by something else, so nothing is read by a bare name.
 | `peak_contrast` | surface brightness of the starlight over that at the peak of a planet's image, given with `peak_throughput_lod2` | AYO raw contrast |
 | `sky_transmission` | an even sky through mask and stops over the same without them | AYO and pyEDITH `skytrans`, EXOSIMS `occ_trans` |
 
+`PublishedCoronagraph` takes every argument by keyword, and `diameter_m` and `basis` have
+no default. State the starlight in exactly one of `intensity_lod2`, `core_contrast` and `peak_contrast`, and
+give `peak_throughput_lod2` with `peak_contrast` and only then. `separation_lod` must rise.
+Each curve is one number or one per separation. `core_throughput` and `sky_transmission`
+lie in [0, 1], the other curves are 0 or more, `diameter_m` is positive and `basis` is not
+empty. The constructor raises ValueError otherwise. Beyond the first and the last
+separation each curve keeps its end value. `iwa_lod` and `owa_lod` default to the first and
+the last separation and are not checked, so set them inside `separation_lod`.
+
 ## The mirror's diameter
 
 `diameter_m` of the design is that of its lambda/D. With `Telescope.diameter_m` set to
@@ -23,8 +32,9 @@ pixels in the core and their noise stay. `area_m2` then stays that of the mirror
 
 ## Noise floors and references
 
-`Subtraction.star_residual` is the floor as a share of the mean starlight in the core,
-and `disk_residual` the same for the dust. `star_contrast` states the floor as a contrast:
+The third argument of `counts` is a `coronagraphoto.aperture_counts.Subtraction`. Its
+`star_residual` is the floor as a share of the mean starlight in the core, and
+`disk_residual` the same for the dust. `star_contrast` states the floor as a contrast:
 the flux of a planet that gives as many counts in the core, over the flux of the star. It is
 in the unit of `core_contrast`.
 
@@ -45,9 +55,10 @@ out of the variance, and `Counts` always counts it, since a detector records it.
 
 The star and the planet's place come from the scene, the local zodi and the dust at the
 planet's place from skyscapes, and warm surfaces from the telescope and the instrument.
-Dust and local sky pass `sky_transmission`; so does the light of warm surfaces ahead of
-the coronagraph, and that of surfaces behind it does not. Other planets are left out.
-The dust is read at the planet's place and taken as even over the core.
+Dust and local sky pass `sky_transmission`. So does the light of the telescope's warm
+surfaces, which are ahead of the coronagraph. That of the instrument's warm surfaces,
+which are behind it, does not. Other planets are left out, and so are stars and galaxies
+behind the target. The dust is read at the planet's place and taken as even over the core.
 
 ## Cross-check against three codes
 
@@ -63,10 +74,25 @@ The pinned cases hold term by term. What differs has these causes.
 ## What published numbers cannot answer
 
 The star is on the mask, and its size is the one for which the starlight was worked
-out: the angular diameter of the scene's star does not change it. A pointing offset, a
-drifting or unnamed wavefront error, a known history of the wavefront, a mirror command, a
-displaced detector and a camera are refused. Take an optic that makes images.
+out: the angular diameter of the scene's star does not change it. A pointing offset raises
+RuntimeError. A drifting or unnamed wavefront error, a known history of the wavefront, a
+mirror command, a displaced detector, a camera between optics and detector and a noise of
+the exposure's own raise ValueError. For these, take an optic that makes images. `counts`
+raises TypeError for optics that are not a `PublishedCoronagraph`.
 
 The core is coronagraphoto's `IdealCircle`: no pixel blurs its edge, so charge diffusion
-and pixel coupling move no light across it. The flat field, dark charge and reads are
-those of the detector's middle pixel.
+and pixel coupling move no light across it. For a detector whose pixels do spread charge or
+couple (`margin_px > 0`), the light that leaves the core that way is left out, and every
+answer carries `BLUR_LEFT_OUT`. The flat field, dark charge and reads are those of the
+detector's middle pixel.
+
+`counts` sets these bits of `hwoutils.status` in the `status` of its `Counts`:
+
+- `OUT_OF_CALIBRATION_DOMAIN`: the planet is outside [`iwa_lod`, `owa_lod`], and every
+  answer is NaN.
+- `BLUR_LEFT_OUT`: the detector's pixels spread charge or couple (`margin_px > 0`).
+- `SOURCE_LEFT_OUT`: the scene has a star or a galaxy behind the target. Every place in
+  such a scene is marked.
+
+For an answer `here = jaxedith.counts(...)`, `here.status & BLUR_LEFT_OUT` is not 0 when
+that bit is set.

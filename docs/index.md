@@ -9,6 +9,7 @@ telescope, detector, sky and exposure as coronagraphoto's images. The
 :maxdepth: 2
 
 installation
+usage
 explanation/architecture
 explanation/conventions
 autoapi/index

@@ -10,6 +10,8 @@ sum of its own.
 
 ## Usage
 
+<!-- usage-start -->
+
 ```python
 import jax
 import jax.numpy as jnp
@@ -56,7 +58,7 @@ chip = IntegratingDetector(
 )
 band = Band(500.0, 600.0)
 observatory = Observatory(
-    Telescope(area_m2=30.0),  # the open area of the 6.5 m mirror, not its diameter
+    Telescope(area_m2=30.0),  # open area of the 6.5 m mirror in m^2, an example value
     {"chip": chip},
     {
         "imager": Instrument(
@@ -104,6 +106,7 @@ exposure = Exposure(
 ready = prepare({"star": scene}, observatory, exposure)
 
 # 3. The counts at the planet's place, and the time of a visit.
+# Entry 0 of `seen` is the star, entry 1 the planet.
 seen = sources(ready.scene, ready.passband, ready.start_s, ready.stop_s)
 subtraction = Subtraction(
     star_contrast=1e-12,
@@ -118,9 +121,12 @@ assert here.status == 0 and jnp.isfinite(time_s)
 assert jnp.isclose(here.snr(seen.flux[1], time_s), 7.0)
 ```
 
-`time_s` is the whole visit, both rolls together. A camera takes whole frames, so round each roll up
-to one. The time is infinite where no visit reaches the ratio, and NaN where something in the sum is
-unknown. `here.reason(seen.flux[1], 7.0)` then says why, as a status word.
+`time_s` is the whole visit, both rolls together. The detector takes whole frames, so round the time
+of each roll up to a whole number of frames. The time is infinite where no visit reaches the ratio,
+and NaN where something in the sum is unknown. `here.reason(seen.flux[1], 7.0)` then says why, as a
+status word.
+
+<!-- usage-end -->
 
 ### Time against the mirror's diameter
 
@@ -153,7 +159,7 @@ assert jnp.isnan(times_s[0]) and jnp.all(jnp.diff(times_s[1:]) < 0)
 `counts` is pure, so `jax.vmap` maps it over places and prepared exposures, and
 `jax.grad` differentiates the time in the published numbers. The conventions, and how
 AYO, pyEDITH and EXOSIMS map onto them, are on the
-[conventions page](docs/explanation/conventions.md).
+[conventions page](https://github.com/CoreySpohn/jaxedith/blob/main/docs/explanation/conventions.md).
 
 ## Installation
 
@@ -161,5 +167,5 @@ AYO, pyEDITH and EXOSIMS map onto them, are on the
 pip install jaxedith
 ```
 
-The development tests use coordinated unreleased versions of the sibling libraries;
-published dependency floors have not yet been verified for this API.
+jaxedith needs Python 3.12 or later. The example above also imports `chargedup`, which
+jaxedith does not list as a dependency: `pip install chargedup`.
