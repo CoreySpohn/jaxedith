@@ -75,7 +75,8 @@ The pinned cases hold term by term. What differs has these causes.
 
 The star is on the mask, and its size is the one for which the starlight was worked
 out: the angular diameter of the scene's star does not change it. A pointing offset raises
-RuntimeError. A drifting or unnamed wavefront error, a known history of the wavefront, a
+RuntimeError. A drifting or unnamed wavefront error, one that answers to the roll
+(`Telescope.attitude_response`), a known history of the wavefront, a
 mirror command, a displaced detector, a camera between optics and detector and a noise of
 the exposure's own raise ValueError. For these, take an optic that makes images. `counts`
 raises TypeError for optics that are not a `PublishedCoronagraph`.

@@ -391,6 +391,10 @@ def test_what_published_numbers_cannot_answer_is_refused():
         (lambda r: r.telescope.history, "a known history"),
         (lambda r: r.telescope.drift, "a wavefront that drifts"),
         (lambda r: r.telescope.unknown, "a wavefront that drifts or has unnamed"),
+        (
+            lambda r: r.telescope.attitude_response,
+            "a wavefront that answers to the roll",
+        ),
         (lambda r: r.command, "a mirror command"),
         (lambda r: r.noise, "a noise of its own"),
         (lambda r: r.instrument.camera, "a camera"),

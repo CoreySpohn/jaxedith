@@ -232,6 +232,9 @@ def _require_followed(ready: PreparedExposure) -> None:
         "a wavefront that drifts or has unnamed errors": (
             ready.telescope.drift is not None or bool(ready.telescope.unknown)
         ),
+        "a wavefront that answers to the roll (Telescope.attitude_response)": (
+            ready.telescope.attitude_response is not None
+        ),
     }
     for what, fault in faults.items():
         if fault:
@@ -281,8 +284,8 @@ def counts(
     Raises:
         TypeError: For optics that make images.
         ValueError: For an exposure with a camera, a drift or unnamed errors of the
-            wavefront, a known history of the wavefront, a mirror command, a displaced
-            detector or a noise of its own.
+            wavefront, one that answers to the roll, a known history of the wavefront, a
+            mirror command, a displaced detector or a noise of its own.
         RuntimeError: For an exposure with a pointing offset.
     """
     _require_followed(ready)
